@@ -356,14 +356,19 @@ private:
       header = split(line);
       break;
     }
-    auto column = [&header](const std::string & name) -> int {
-        const auto iterator = std::find(header.begin(), header.end(), name);
-        return iterator == header.end() ? -1 : static_cast<int>(iterator - header.begin());
+    auto column = [&header](const std::vector<std::string> & names) -> int {
+        for (const auto & name : names) {
+          const auto iterator = std::find(header.begin(), header.end(), name);
+          if (iterator != header.end()) {
+            return static_cast<int>(iterator - header.begin());
+          }
+        }
+        return -1;
       };
-    const auto ref_index = column("phi_hum_y");
-    const auto src_index = column("phi_com_y");
+    const auto ref_index = column({"phi_hum_y", "phi_hum"});
+    const auto src_index = column({"phi_com_y", "phi_ioc"});
     if (ref_index < 0 || src_index < 0) {
-      RCLCPP_ERROR(get_logger(), "CSVにphi_hum_yまたはphi_com_y列がありません");
+      RCLCPP_ERROR(get_logger(), "CSVにphi_hum(y)またはphi_ioc(com_y)列がありません");
       return;
     }
     std::ofstream output;

@@ -90,6 +90,11 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
   RENAME moza_ffb_node
 )
+install(PROGRAMS
+  src/joystick_csv_replay_node.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME joystick_csv_replay_node
+)
 
 # ------------------------------------------------------------------------------
 # 4. ament パッケージマクロの呼出

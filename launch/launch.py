@@ -1,6 +1,6 @@
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -87,6 +87,26 @@ def generate_launch_description():
     )
     rls_process_csv_arg = DeclareLaunchArgument(
         'rls_process_csv', default_value='false', description='起動時にCSVでRLSを実行するか',
+    )
+    csv_replay_mode_arg = DeclareLaunchArgument(
+        'csv_replay_mode',
+        default_value='false',
+        description='記録済みCSVによるジョイスティック再生＆チューニングモードを有効化するか',
+    )
+    csv_replay_path_arg = DeclareLaunchArgument(
+        'csv_replay_path',
+        default_value='/home/hurolab/Programs/hsc_rls_pram_ws/data/hum_result_20261120_210608_steps10000.csv',
+        description='ジョイスティック再生に使用するCSVファイルパス',
+    )
+    csv_replay_target_source_arg = DeclareLaunchArgument(
+        'csv_replay_target_source',
+        default_value='phi_hum',
+        description='ジョイスティック駆動に用いる列 (phi_hum または target_roll)',
+    )
+    csv_replay_direct_joystick_state_arg = DeclareLaunchArgument(
+        'csv_replay_direct_joystick_state',
+        default_value='false',
+        description='CSVのjoystick_stateを直接Unity送信用に配信するか(falseの場合はジョイスティックの物理センサ値を使用)',
     )
 
     # -------------------------------------------------------------
@@ -203,6 +223,7 @@ def generate_launch_description():
             'd_gain': 0.0,
             'force_filter_alpha': 1.0, # 1.0でフィルタなし
             'max_force_level': 30000, # 最大出力レベル(0-32767)
+            'disable_ffb_on_update': False, # 再生・チューニング時でもFFBを動作させる
         }],
         output='screen',
         condition=IfCondition(LaunchConfiguration('use_ffb'))
@@ -234,7 +255,8 @@ def generate_launch_description():
     # RLS-HSC統合ノード:
     # phi_target = phi_IOC + xi^T * theta_hatを計算する。
     # target_rollはFFBへ、phi_humはJoystick入力からUnityへ送る。
-    rlshsc_integrator_node = Node(
+    # 通常モード: /joystick/target_roll へ配信
+    rlshsc_integrator_node_normal = Node(
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rlshsc_integrator_node',
         name='rlshsc_integrator_node',
@@ -251,6 +273,50 @@ def generate_launch_description():
             'rls_gain': LaunchConfiguration('rls_gain'),
         }],
         output='screen',
+        condition=UnlessCondition(LaunchConfiguration('csv_replay_mode')),
+    )
+
+    # CSV再生モード時: joystick_csv_replay_nodeと競合しないよう target_roll をリマップ
+    rlshsc_integrator_node_replay = Node(
+        package='res-hr-simulate-hsc-ros2-unity',
+        executable='rlshsc_integrator_node',
+        name='rlshsc_integrator_node',
+        parameters=[{
+            'phi_ioc_index': 10,
+            'feature_indices': active_feature_indices,
+            'feature_scales': active_feature_scales,
+            'joystick_center': 512.0,
+            'joystick_max_deviation': LaunchConfiguration('max_deviation_B'),
+            'max_roll_rad': LaunchConfiguration('max_roll_rad'),
+            'max_target_roll': LaunchConfiguration('max_roll_rad'),
+            'ioc_gain': LaunchConfiguration('ioc_gain'),
+            'rls_gain': LaunchConfiguration('rls_gain'),
+        }],
+        remappings=[
+            ('/joystick/target_roll', '/rlshsc/target_roll'),
+        ],
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('csv_replay_mode')),
+    )
+
+    # ジョイスティックCSV再生ノード:
+    # 記録済みCSVのデータをもとにジョイスティックを動かし(FFB)、機体を動かしてチューニングを実行
+    joystick_csv_replay_node = Node(
+        package='res-hr-simulate-hsc-ros2-unity',
+        executable='joystick_csv_replay_node',
+        name='joystick_csv_replay_node',
+        parameters=[{
+            'csv_path': LaunchConfiguration('csv_replay_path'),
+            'publish_rate_hz': 100.0,
+            'target_roll_source': LaunchConfiguration('csv_replay_target_source'),
+            'publish_target_roll': LaunchConfiguration('use_ffb'),
+            'publish_joystick_state': LaunchConfiguration('csv_replay_direct_joystick_state'),
+            'publish_update_enabled': True,
+            'start_delay_sec': 1.0,
+            'loop': False,
+        }],
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('csv_replay_mode')),
     )
 
     # 引数を先に登録し、その後に各ノードを起動する。
@@ -274,10 +340,16 @@ def generate_launch_description():
         max_roll_rad_arg,
         rls_csv_path_arg,
         rls_process_csv_arg,
+        csv_replay_mode_arg,
+        csv_replay_path_arg,
+        csv_replay_target_source_arg,
+        csv_replay_direct_joystick_state_arg,
         ioc_calculator_node,
         csv_logger_node,
         moza_joystick_bridge_node,
         moza_ffb_node,
         rls_estimator_node,
-        rlshsc_integrator_node
+        rlshsc_integrator_node_normal,
+        rlshsc_integrator_node_replay,
+        joystick_csv_replay_node,
     ])

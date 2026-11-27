@@ -43,6 +43,11 @@ class JoystickFFBNode(Node):
         self.prev_time = self.get_clock().now()
         self.filtered_level = 0.0
 
+        # RLS更新中 (update_enabled=True) にFFBを停止するかどうかのフラグ
+        # 通常の手動運転実験ではTrue、CSV再生・チューニングモード等でジョイスティックを動かしたい場合はFalse
+        self.declare_parameter('disable_ffb_on_update', False)
+        self.disable_ffb_on_update = self.get_parameter('disable_ffb_on_update').value
+
         # TrueのときFFBを停止するフラグ（起動直後から止めたい場合は True に変更）
         self.update_enabled = False
 
@@ -89,7 +94,7 @@ class JoystickFFBNode(Node):
 
     def update_enabled_callback(self, msg: Bool):
         self.update_enabled = msg.data
-        if self.update_enabled:
+        if self.disable_ffb_on_update and self.update_enabled:
             # Trueになったら即座に反力を0にしてフィルタ状態もリセット
             self.filtered_level = 0.0
             self.set_ffb_force(0)
@@ -138,8 +143,8 @@ class JoystickFFBNode(Node):
         current_time = self.get_clock().now()
         target_roll = msg.data
 
-        # TrueのときはFFBを動かさない（再開時のD項スパイクを防ぐため前回値のみ更新）
-        if self.update_enabled:
+        # disable_ffb_on_updateがTrueかつupdate_enabledがTrueのときはFFBを動かさない
+        if self.disable_ffb_on_update and self.update_enabled:
             self.prev_target_roll = target_roll
             self.prev_time = current_time
             self.filtered_level = 0.0

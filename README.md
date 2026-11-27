@@ -85,6 +85,32 @@ ros2 topic echo /joystick/joystick_state
 ros2 topic echo /joystick/calc_results
 ```
 
+### 6. CSV再生＆オンラインチューニングモードの起動
+
+記録済みCSV（既定: `data/hum_result_20261120_210608_steps10000.csv`）に記録された人間の操舵角（`phi_hum`）をもとに、MOZAのフォースフィードバック（FFB）で物理ジョイスティックを動かし、その動きをもとにUnity内の機体を走行させながら、リアルタイムにRLSオンラインパラメータ推定（チューニング）を行います。
+
+専用launchファイルで起動する場合（推奨）:
+
+```bash
+cd /home/hurolab/Programs/hsc_rls_pram_ws
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+ros2 launch res-hr-simulate-hsc-ros2-unity launch_csv_replay.py
+```
+
+通常の`launch.py`から引数を指定して起動する場合:
+
+```bash
+ros2 launch res-hr-simulate-hsc-ros2-unity launch.py csv_replay_mode:=true
+```
+
+ジョイスティックを未接続で動かす場合や、機体軌道をCSVデータと完全に一致させたい場合は、`csv_replay_direct_joystick_state:=true` を指定します:
+
+```bash
+ros2 launch res-hr-simulate-hsc-ros2-unity launch_csv_replay.py \
+  csv_replay_direct_joystick_state:=true
+```
+
 ## 起動パラメータ
 
 | パラメータ | 内容 | 既定値 |
@@ -101,6 +127,11 @@ ros2 topic echo /joystick/calc_results
 | `invert_steering` | ジョイスティック左右軸と旋回方向を反転するか | `true` |
 | `steps` | CSV記録ステップ数 | `10000` |
 | `output_dir` | CSV保存先 | `data/datafiles` |
+| `csv_replay_mode` | CSV再生＆オンラインチューニングモードの有効化 | `false` |
+| `csv_replay_path` | 再生に使用するCSVファイルパス | `data/hum_result_20261120_210608_steps10000.csv` |
+| `csv_replay_target_source` | ジョイスティック駆動に用いる列 (`phi_hum` / `target_roll`) | `phi_hum` |
+| `csv_replay_direct_joystick_state` | CSVのjoystick_stateを直接配信するか | `false` |
+| `disable_ffb_on_update` | RLS更新中(update_enabled=true)にFFBを停止するか | `false` |
 
 起動引数の一覧:
 
@@ -181,6 +212,17 @@ FFB出力には一次ローパスを適用し、急な反力変化を抑えて�
 既定値は`force_filter_alpha=0.15`、`max_force_level=20000`です。
 これらはFFBの反力だけに作用し、Unityへ送るジョイスティック入力や
 ロボットの制御速度は変更しません。
+`disable_ffb_on_update:=false`（既定値）に設定することで、RLS更新中であってもFFBによるジョイスティックの物理駆動が維持されます（通常の手動運転実験でトリガー押下時にFFBを停止したい場合は`true`を指定します）。
+
+### joystick_csv_replay_node
+
+記録済みの実験CSVデータ（既定: `data/hum_result_20261120_210608_steps10000.csv`）を再生し、ジョイスティックを動かして機体を走行させながらRLSパラメータのオンラインチューニングを実行します。
+
+- 100 HzでCSVの各行を順次読み込みます。
+- `publish_target_roll:=true` のとき、CSVの `phi_hum`（または `target_roll`）を `/joystick/target_roll` へ送信し、MOZA FFBによって物理ジョイスティックを自動操舵します。
+- `/rls/update_enabled` へ `true` を配信することで、再生走行中に `rls_estimator_node` がパラメータをリアルタイム推定します。
+- `csv_replay_direct_joystick_state:=true` のときは、CSVの `joystick_x` / `joystick_y` を直接 `/joystick/joystick_state` へ配信し、機体の走行経路を完全に再現します。
+- CSV再生モード起動時、`rlshsc_integrator_node` の `/joystick/target_roll` 出力は `/rlshsc/target_roll` へ自動リマップされ、トピックの競合を防ぎます。
 
 ### csv_logger_node
 
