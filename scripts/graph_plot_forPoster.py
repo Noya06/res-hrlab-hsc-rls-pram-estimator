@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 # ---------------------------------------------------------
 workspace_dir = Path(__file__).resolve().parents[3]
 # プロット対象のCSV指定（ファイルが存在しない場合は最新のCSVを自動選択）
-filename = workspace_dir / 'data' / 'hum_result_20261119_174407_steps10000.csv'
+filename = workspace_dir / 'data' / 'result_20261127_191222_steps10000.csv'
 if not filename.exists():
     candidates = sorted((workspace_dir / 'data').glob('*.csv'))
     if candidates:
@@ -104,7 +104,7 @@ def calc_trajectory_from_csv(csv_path: Path):
     df_item = pd.read_csv(csv_path, comment='#')
     dt_item = np.diff(df_item['time']).mean()
     time_elapsed = df_item['time'] - df_item['time'].iloc[0]
-    mask = time_elapsed <= 50.0
+    mask = time_elapsed <= 100.0
 
     x_arr = np.zeros(len(df_item))
     y_arr = np.zeros(len(df_item))

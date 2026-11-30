@@ -23,6 +23,11 @@ def generate_launch_description():
                 'csv_replay_path': DEFAULT_CSV_PATH,
                 'csv_replay_target_source': 'phi_hum',
                 'csv_replay_direct_joystick_state': 'false',
+                # moza_joystick_bridge_nodeがY軸を反転しているため、
+                # phi_humをFFBへ送る際は符号を反転しないと再現方向が逆になる。
+                # 通常モードはシステム全体で整合済みのためデフォルトfalseだが、
+                # CSV再現モードではtrueが必要。
+                'csv_replay_invert_target_roll_for_ffb': 'true',
                 'rls_update_enabled': 'true',
             }.items(),
         )

@@ -28,6 +28,11 @@ class JoystickCsvReplayNode(Node):
         self.declare_parameter('publish_update_enabled', True)
         self.declare_parameter('start_delay_sec', 1.0)
         self.declare_parameter('loop', False)
+        # moza_joystick_bridge_nodeがY軸を反転しているため、phi_humをFFBへ送る際は
+        # 符号を反転しないと再現方向が逆になる。通常モード(IOC+RLS出力を送る場合)は
+        # すでにシステム全体で符号が整合しているので反転不要（デフォルトFalse）。
+        # CSV再現モードでphi_humをそのままFFBに渡す場合はTrueにすること。
+        self.declare_parameter('invert_target_roll_for_ffb', False)
 
         self.csv_path_str = self.get_parameter('csv_path').value
         self.publish_rate_hz = self.get_parameter('publish_rate_hz').value
@@ -37,6 +42,7 @@ class JoystickCsvReplayNode(Node):
         self.publish_update_enabled = self.get_parameter('publish_update_enabled').value
         self.start_delay_sec = self.get_parameter('start_delay_sec').value
         self.loop = self.get_parameter('loop').value
+        self.invert_target_roll_for_ffb = self.get_parameter('invert_target_roll_for_ffb').value
 
         # パブリッシャーの設定
         self.target_roll_pub = self.create_publisher(Float64, '/joystick/target_roll', 10)
@@ -61,7 +67,8 @@ class JoystickCsvReplayNode(Node):
             f"Rate: {self.publish_rate_hz}Hz, Rows: {len(self.data_rows)}, "
             f"TargetSource: {self.target_roll_source}, "
             f"PublishTargetRoll: {self.publish_target_roll}, "
-            f"PublishJoystickState: {self.publish_joystick_state}"
+            f"PublishJoystickState: {self.publish_joystick_state}, "
+            f"InvertTargetRollForFFB: {self.invert_target_roll_for_ffb}"
         )
 
     def load_csv(self):
@@ -152,8 +159,13 @@ class JoystickCsvReplayNode(Node):
         # 1. ジョイスティック物理駆動用 (MOZA FFB向け target_roll)
         if self.publish_target_roll:
             target_val = row['phi_hum'] if self.target_roll_source == 'phi_hum' else row['target_roll']
+            # moza_joystick_bridge_nodeはY軸を反転して読み取るため、
+            # phi_humをそのままFFBに送ると再現方向が逆になる。
+            # invert_target_roll_for_ffb=True のとき符号を反転してFFBへ送ることで
+            # 物理ジョイスティックが正しい向きに動き、phi_humが元のCSVと同符号になる。
+            ffb_val = -float(target_val) if self.invert_target_roll_for_ffb else float(target_val)
             roll_msg = Float64()
-            roll_msg.data = float(target_val)
+            roll_msg.data = ffb_val
             self.target_roll_pub.publish(roll_msg)
 
         # 2. ジョイスティック状態直接送信用 (Unity Twist送信用)

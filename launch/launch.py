@@ -108,6 +108,14 @@ def generate_launch_description():
         default_value='false',
         description='CSVのjoystick_stateを直接Unity送信用に配信するか(falseの場合はジョイスティックの物理センサ値を使用)',
     )
+    csv_replay_invert_ffb_arg = DeclareLaunchArgument(
+        'csv_replay_invert_target_roll_for_ffb',
+        default_value='false',
+        description='CSV再現モードでphi_humをFFBへ送る際に符号を反転するか。'
+                    'moza_joystick_bridge_nodeがY軸を反転しているため、'
+                    'phi_humをそのままFFBに送ると再現方向が逆になる。'
+                    'CSV再現モードでphi_humをFFBへ渡す場合はtrueにすること。',
+    )
 
     # -------------------------------------------------------------
     # 特徴量 e2(t-L), e3(t-L) のサイクル遅れ L
@@ -314,6 +322,7 @@ def generate_launch_description():
             'publish_update_enabled': True,
             'start_delay_sec': 1.0,
             'loop': False,
+            'invert_target_roll_for_ffb': LaunchConfiguration('csv_replay_invert_target_roll_for_ffb'),
         }],
         output='screen',
         condition=IfCondition(LaunchConfiguration('csv_replay_mode')),
@@ -344,6 +353,7 @@ def generate_launch_description():
         csv_replay_path_arg,
         csv_replay_target_source_arg,
         csv_replay_direct_joystick_state_arg,
+        csv_replay_invert_ffb_arg,
         ioc_calculator_node,
         csv_logger_node,
         moza_joystick_bridge_node,
