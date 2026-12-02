@@ -149,6 +149,12 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='ioc_calculator_node',
         name='ioc_calculator_node',
+        parameters=[{
+            'k_2': LaunchConfiguration('k_2'),
+            'k_3': LaunchConfiguration('k_3'),
+            'alpha': LaunchConfiguration('ioc_alpha'),
+            'k_w': LaunchConfiguration('k_w'),
+        }],
         output='screen',
     )
 
@@ -180,7 +186,7 @@ def generate_launch_description():
             'd_gain': 0.0,
             'force_filter_alpha': 1.0,  # 1.0でフィルタなし
             'max_force_level': 30000,  # 最大出力レベル(0-32767)
-            'disable_ffb_on_update': False,  # 再生・チューニング時もFFBを動作
+            'disable_ffb_on_update': True,  # トリガー押下中はRLS更新を行い、FFBを停止
         }],
         output='screen',
         condition=IfCondition(LaunchConfiguration('use_ffb')),
