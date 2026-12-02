@@ -42,16 +42,6 @@ def generate_launch_description():
         default_value='1.0',
         description='RLS忘却係数 (0 < forgetting_factor <= 1)',
     )
-    rls_update_enabled_arg = DeclareLaunchArgument(
-        'rls_update_enabled',
-        default_value='false',
-        description='RLSパラメータを更新するか。falseで初期値を固定',
-    )
-    forward_speed_arg = DeclareLaunchArgument(
-        'forward_speed',
-        default_value='1.0',
-        description='経路追従時のROS前進速度',
-    )
     path_tracking_arg = DeclareLaunchArgument(
         'use_path_tracking',
         default_value='true',
@@ -71,19 +61,6 @@ def generate_launch_description():
         'override_constant_forward_speed',
         default_value='true',
         description='MOZAの前後入力を無視して固定速度で走行するか',
-    )
-    max_deviation_b_arg = DeclareLaunchArgument(
-        'max_deviation_B',
-        default_value='512.0',
-        description='ジョイスティック左右軸の中心から端までの値',
-    )
-    max_roll_rad_arg = DeclareLaunchArgument(
-        'max_roll_rad',
-        default_value='1.0',
-        description='ジョイスティック左右端での最大旋回入力 [rad/s相当]',
-    )
-    rls_csv_path_arg = DeclareLaunchArgument(
-        'rls_csv_path', default_value='', description='RLSオフライン推定に使用するCSV',
     )
     rls_process_csv_arg = DeclareLaunchArgument(
         'rls_process_csv', default_value='false', description='起動時にCSVでRLSを実行するか',
@@ -160,24 +137,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='ioc_calculator_node',
         name='ioc_calculator_node',
-        parameters=[{
-            'dt': 0.01,
-            # IOCの制御ゲインと速度計算設定
-            'alpha': LaunchConfiguration('ioc_alpha'),
-            'k_2': LaunchConfiguration('k_2'),
-            'k_3': LaunchConfiguration('k_3'),
-            'k_v': 1.0,
-            'k_w': LaunchConfiguration('k_w'),
-            'forward_speed': LaunchConfiguration('forward_speed'),
-            'use_path_tracking': LaunchConfiguration('use_path_tracking'),
-            'override_constant_forward_speed': LaunchConfiguration(
-                'override_constant_forward_speed'
-            ),
-            'max_deviation_B': LaunchConfiguration('max_deviation_B'),
-            'max_roll_rad': LaunchConfiguration('max_roll_rad'),
-            'max_control_roll': LaunchConfiguration('max_roll_rad'),
-            'delay_cycles_L': delay_cycles_L,
-        }],
         output='screen'
     )
 
@@ -187,12 +146,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='csv_logger_node',
         name='csv_logger_node',
-        parameters=[{
-            'steps': LaunchConfiguration('steps'),
-            'output_dir': LaunchConfiguration('output_dir'),
-            'rls_parameter_count': active_parameter_count,
-            'parameter_names': active_parameter_names,
-        }],
         output='screen'
     )
 
@@ -202,18 +155,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='moza_joystick_bridge_node',
         name='moza_joystick_bridge_node',
-        parameters=[{
-            # 使用するデバイスと軸の正規化設定
-            'device': '/dev/input/event5',
-            'axis_center': 32767.5,
-            'axis_scale': 32767.5,
-            'deadzone': 0.02,
-            'max_angle_rad': 1.5707963267948966,
-            'publish_rate_hz': 100.0,
-            'override_constant_forward_speed': LaunchConfiguration(
-                'override_constant_forward_speed'
-            ),
-        }],
         output='screen',
         condition=IfCondition(LaunchConfiguration('use_moza'))
     )
@@ -244,19 +185,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rls_estimator_node',
         name='rls_estimator_node',
-        parameters=[{
-            'parameter_count': active_parameter_count,
-            'feature_indices': active_feature_indices,
-            'feature_scales': active_feature_scales,
-            'initial_parameters': active_initial_parameters,
-            'parameter_names': active_parameter_names,
-            'phi_ref_index': 11,
-            'phi_src_index': 10,
-            'forgetting_factor': LaunchConfiguration('forgetting_factor'),
-            'update_enabled': LaunchConfiguration('rls_update_enabled'),
-            'csv_path': LaunchConfiguration('rls_csv_path'),
-            'process_csv_on_start': LaunchConfiguration('rls_process_csv'),
-        }],
         output='screen',
     )
 
@@ -268,18 +196,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rlshsc_integrator_node',
         name='rlshsc_integrator_node',
-        parameters=[{
-            # IOC/RLS入力の列番号とUnityへのphi_hum出力設定
-            'phi_ioc_index': 10,
-            'feature_indices': active_feature_indices,
-            'feature_scales': active_feature_scales,
-            'joystick_center': 512.0,
-            'joystick_max_deviation': LaunchConfiguration('max_deviation_B'),
-            'max_roll_rad': LaunchConfiguration('max_roll_rad'),
-            'max_target_roll': LaunchConfiguration('max_roll_rad'),
-            'ioc_gain': LaunchConfiguration('ioc_gain'),
-            'rls_gain': LaunchConfiguration('rls_gain'),
-        }],
         output='screen',
         condition=UnlessCondition(LaunchConfiguration('csv_replay_mode')),
     )
@@ -289,17 +205,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rlshsc_integrator_node',
         name='rlshsc_integrator_node',
-        parameters=[{
-            'phi_ioc_index': 10,
-            'feature_indices': active_feature_indices,
-            'feature_scales': active_feature_scales,
-            'joystick_center': 512.0,
-            'joystick_max_deviation': LaunchConfiguration('max_deviation_B'),
-            'max_roll_rad': LaunchConfiguration('max_roll_rad'),
-            'max_target_roll': LaunchConfiguration('max_roll_rad'),
-            'ioc_gain': LaunchConfiguration('ioc_gain'),
-            'rls_gain': LaunchConfiguration('rls_gain'),
-        }],
         remappings=[
             ('/joystick/target_roll', '/rlshsc/target_roll'),
         ],
@@ -313,17 +218,6 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='joystick_csv_replay_node',
         name='joystick_csv_replay_node',
-        parameters=[{
-            'csv_path': LaunchConfiguration('csv_replay_path'),
-            'publish_rate_hz': 100.0,
-            'target_roll_source': LaunchConfiguration('csv_replay_target_source'),
-            'publish_target_roll': LaunchConfiguration('use_ffb'),
-            'publish_joystick_state': LaunchConfiguration('csv_replay_direct_joystick_state'),
-            'publish_update_enabled': True,
-            'start_delay_sec': 1.0,
-            'loop': False,
-            'invert_target_roll_for_ffb': LaunchConfiguration('csv_replay_invert_target_roll_for_ffb'),
-        }],
         output='screen',
         condition=IfCondition(LaunchConfiguration('csv_replay_mode')),
     )
@@ -339,15 +233,10 @@ def generate_launch_description():
         ioc_gain_arg,
         rls_gain_arg,
         forgetting_factor_arg,
-        rls_update_enabled_arg,
-        forward_speed_arg,
         path_tracking_arg,
         use_moza_arg,
         use_ffb_arg,
         override_constant_forward_speed_arg,
-        max_deviation_b_arg,
-        max_roll_rad_arg,
-        rls_csv_path_arg,
         rls_process_csv_arg,
         csv_replay_mode_arg,
         csv_replay_path_arg,
