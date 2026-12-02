@@ -33,6 +33,8 @@ public:
     this->declare_parameter<double>("dt", 0.01);
     this->declare_parameter<double>("k_v", 1.0);
     this->declare_parameter<double>("k_w", 1.0);
+    this->declare_parameter<bool>("use_constant_forward_speed", false);
+    this->declare_parameter<double>("forward_speed", 1.0);
     this->declare_parameter<double>("rho", 0.0);
     this->declare_parameter<double>("max_control_roll", 1.0);
     this->declare_parameter<int>("delay_cycles_L", 10);
@@ -48,6 +50,8 @@ public:
     this->get_parameter("dt", dt_);
     this->get_parameter("k_v", k_v_);
     this->get_parameter("k_w", k_w_);
+    this->get_parameter("use_constant_forward_speed", use_constant_forward_speed_);
+    this->get_parameter("forward_speed", forward_speed_);
     this->get_parameter("rho", rho_);
     this->get_parameter("max_control_roll", max_control_roll_);
     this->get_parameter("delay_cycles_L", delay_cycles_L_);
@@ -249,6 +253,8 @@ private:
     if (use_csv_errors_ && !ref_v_xi_.empty()) {
       size_t idx = std::min(static_cast<size_t>(step_count_), ref_v_xi_.size() - 1);
       V = ref_v_xi_[idx];
+    } else if (use_constant_forward_speed_) {
+      V = forward_speed_;
     } else {
       // potA=1024 is forward, potA=0 is reverse.
       double phi_x = std::max(std::min((latest_potA_ - 512.0) / 512.0, 1.0), -1.0);
@@ -387,6 +393,8 @@ private:
   // 制御パラメータ
   double alpha_, k_2_, k_3_, c_0_, dt_;
   double k_v_, k_w_, rho_, max_control_roll_;
+  bool use_constant_forward_speed_ = false;
+  double forward_speed_ = 1.0;
   int delay_cycles_L_ = 10;
   double x0_, y0_, theta0_deg_;
 

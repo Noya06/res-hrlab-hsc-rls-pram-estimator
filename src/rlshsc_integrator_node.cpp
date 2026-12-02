@@ -25,6 +25,7 @@ public:
     declare_parameter<double>("max_target_roll", 1.0);
     declare_parameter<double>("ioc_gain", 1.0);
     declare_parameter<double>("rls_gain", 1.0);
+    declare_parameter<bool>("direct_autopilot", false);
 
     std::vector<int64_t> feature_indices;
     std::vector<double> feature_scales;
@@ -37,6 +38,7 @@ public:
     get_parameter("max_target_roll", max_target_roll_);
     get_parameter("ioc_gain", ioc_gain_);
     get_parameter("rls_gain", rls_gain_);
+    get_parameter("direct_autopilot", direct_autopilot_);
     if (max_target_roll_ <= 0.0 || ioc_gain_ < 0.0 || rls_gain_ < 0.0) {
       throw std::invalid_argument(
         "max_target_roll must be positive and ioc_gain/rls_gain must be non-negative");
@@ -205,7 +207,10 @@ private:
       twist.linear.x = msg->data[7];
       twist.linear.y = msg->data[8];
     }
-    if (joystick_received_) {
+    if (direct_autopilot_) {
+      twist.angular.z = target_roll;
+      twist_pub_->publish(twist);
+    } else if (joystick_received_) {
       // UnityへはFFB指令ではなく、ジョイスティックから戻った人間入力を送る。
       twist.angular.z = phi_hum_;
       twist_pub_->publish(twist);
@@ -221,6 +226,7 @@ private:
   double max_target_roll_{1.0};
   double ioc_gain_{1.0};
   double rls_gain_{1.0};
+  bool direct_autopilot_{false};
   bool theta_received_{false};
   bool joystick_received_{false};
   double phi_hum_{0.0};

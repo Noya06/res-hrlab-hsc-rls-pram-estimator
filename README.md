@@ -43,7 +43,24 @@ ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
 
 その後、Unityを起動してROS-TCP Endpointへ接続します。
 
-### 4. MOZA入力を使用する場合
+### 4. ジョイスティックを使わない自動操縦
+
+IOCとRLSの操舵出力を`/real_robot/twist`へ直接送り、MOZA入力/FFBを起動せずに
+機体を制御する場合は`direct_autopilot:=true`を指定します。
+`forward_speed`で固定前進速度を指定できます。Unityから`/target/robot_errors`が
+届くことを確認してから使用してください。
+
+```bash
+ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
+  direct_autopilot:=true \
+  forward_speed:=0.2
+```
+
+自動操縦は既定で無効です。実機に接続する前にシミュレーションで動作を確認し、
+実機では周囲の安全を確保して低速から試してください。
+`direct_autopilot`と`csv_replay_mode`は同時に有効化できません。
+
+### 5. MOZA入力を使用する場合
 
 MOZAのジョイスティック入力を使用し、フォースフィードバックをOFFにする場合:
 
@@ -62,7 +79,7 @@ ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
 
 フォースフィードバックを使用する場合は、`use_ffb:=true`に変更します。
 
-### 5. トピック確認
+### 6. トピック確認
 
 ターミナル3で実行します。
 
@@ -85,7 +102,7 @@ ros2 topic echo /joystick/joystick_state
 ros2 topic echo /joystick/calc_results
 ```
 
-### 6. CSV再生＆オンラインチューニングモードの起動
+### 7. CSV再生＆オンラインチューニングモードの起動
 
 記録済みCSV（既定: `data/hum_result_20261120_210608_steps10000.csv`）に記録された人間の操舵角（`phi_hum`）をもとに、MOZAのフォースフィードバック（FFB）で物理ジョイスティックを動かし、その動きをもとにUnity内の機体を走行させながら、リアルタイムにRLSオンラインパラメータ推定（チューニング）を行います。
 
@@ -118,6 +135,9 @@ ros2 launch res-hr-simulate-hsc-ros2-unity launch_csv_replay.py \
 | `k_2` | `e2`に対する制御ゲイン | `2.0` |
 | `k_3` | `e3`に対する制御ゲイン | `5.0` |
 | `forward_speed` | 経路追従時の前進速度 | `1.0` |
+| `direct_autopilot` | IOC+RLS出力を機体へ直接送る自動操縦 | `false` |
+| `use_csv_initial_parameters` | CSV末尾10サンプルの平均をRLS初期値に使うか | `false` |
+| `initial_parameters_csv` | RLS初期値の平均計算に使うCSV | `outside_1_hum_result_20261202_210431_steps10000.csv` |
 | `use_path_tracking` | 経路追従の有効/無効 | `true` |
 | `use_moza` | MOZA入力の有効/無効 | `false` |
 | `use_ffb` | MOZAフォースフィードバックの有効/無効 | `false` |
@@ -179,6 +199,11 @@ target_roll = ioc_gain * phi_ioc + rls_gain * rls_prediction
 `use_path_tracking:=false` と `override_constant_forward_speed:=false` を指定します。
 このモードでは `potA` が前後速度、`potB` が左右操舵に使われます。
 どちらも中心値は `512`、端までの幅は `512` として `-1〜1` に変換されます。
+
+`direct_autopilot:=true`の場合は、MOZA入力/FFBを起動せず、
+IOCとRLSを統合した`target_roll`を`/real_robot/twist.angular.z`へ直接送信します。
+前進速度は`forward_speed`から与え、旋回の計算には`/target/robot_errors`の
+最新値を使用します。このモードではUnityからの誤差入力とRLS thetaの受信が必要です。
 
 ### moza_joystick_bridge_node
 
@@ -253,6 +278,16 @@ ros2 run res-hr-simulate-hsc-ros2-unity rls_estimator_node --ros-args \
 
 `RLSEstimator`は初期共分散`initial_covariance`（既定値`1e3`）と
 `initial_parameters`を受け取り、各サンプルでゲイン、パラメータ、共分散を更新します。
+`use_csv_initial_parameters:=true`を指定すると、
+`initial_parameters_csv`で指定したCSVの各RLS theta列から末尾10サンプルの平均を読み込みます。
+`false`の場合はすべての初期パラメータを`0.0`にします。例えば:
+
+```bash
+ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
+  use_csv_initial_parameters:=true \
+  initial_parameters_csv:=/path/to/parameter_result.csv
+```
+
 RLS実装は`rls_estimator_node.cpp`内にあり、`forgetting_factor`（既定値`1.0`）で
 過去データの重みを調整できます。値は`0 < forgetting_factor <= 1`で、
 `1.0`は忘却なしです。例えば値が変化する環境では次のように指定します。

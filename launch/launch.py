@@ -1,8 +1,49 @@
+import csv
+import math
+from collections import deque
+from pathlib import Path
+
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition, UnlessCondition
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
+
+
+INITIAL_PARAMETERS_CSV = Path(
+    '/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles/'
+    'outside_1_hum_result_20261202_210431_steps10000.csv'
+)
+
+
+def load_initial_parameters(csv_path: Path, parameter_names: list[str]) -> list[float]:
+    """RLS theta列の末尾10サンプルの平均を初期値として読み込む。"""
+    samples: deque[dict[str, str]] = deque(maxlen=10)
+    with csv_path.open(newline='', encoding='utf-8') as csv_file:
+        rows = (line for line in csv_file if line.strip() and not line.startswith('#'))
+        reader = csv.DictReader(rows)
+        if reader.fieldnames is None:
+            raise ValueError(f"初期パラメータCSVにヘッダーがありません: {csv_path}")
+
+        missing_columns = set(parameter_names).difference(reader.fieldnames)
+        if missing_columns:
+            missing = ', '.join(sorted(missing_columns))
+            raise ValueError(f"初期パラメータCSVに必要な列がありません: {missing}")
+        samples.extend(reader)
+
+    if len(samples) < 10:
+        raise ValueError(f"初期パラメータCSVには少なくとも10行必要です: {csv_path}")
+
+    parameters = []
+    for name in parameter_names:
+        try:
+            values = [float(row[name]) for row in samples]
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"初期パラメータ列 {name} に数値以外があります") from error
+        if not all(math.isfinite(value) for value in values):
+            raise ValueError(f"初期パラメータ列 {name} に有限でない値があります")
+        parameters.append(sum(values) / len(values))
+    return parameters
 
 
 def generate_launch_description():
@@ -40,6 +81,16 @@ def generate_launch_description():
         default_value='1.0',
         description='角速度ゲイン。0.0でジョイスティック操舵による旋回を無効化',
     )
+    direct_autopilot_arg = DeclareLaunchArgument(
+        'direct_autopilot',
+        default_value='false',
+        description='ジョイスティックを使わずIOC+RLS出力で機体を直接操縦するか',
+    )
+    forward_speed_arg = DeclareLaunchArgument(
+        'forward_speed',
+        default_value='1.0',
+        description='自動操縦時の固定前進速度 [m/s]',
+    )
     # RLS-HSC出力設定
     ioc_gain_arg = DeclareLaunchArgument(
         'ioc_gain',
@@ -55,6 +106,16 @@ def generate_launch_description():
         'forgetting_factor',
         default_value='1.0',
         description='RLS忘却係数 (0 < forgetting_factor <= 1)',
+    )
+    use_csv_initial_parameters_arg = DeclareLaunchArgument(
+        'use_csv_initial_parameters',
+        default_value='false',
+        description='CSV末尾10サンプルの平均をRLS初期値に使用するか',
+    )
+    initial_parameters_csv_arg = DeclareLaunchArgument(
+        'initial_parameters_csv',
+        default_value=str(INITIAL_PARAMETERS_CSV),
+        description='RLS初期値の平均計算に使うCSVファイル',
     )
 
     # 経路追従設定
@@ -142,11 +203,53 @@ def generate_launch_description():
     active_feature_indices = [item[2] for item in feature_settings if item[1]]
     active_feature_scales = [item[3] for item in feature_settings if item[1]]
     active_parameter_names = [item[4] for item in feature_settings if item[1]]
-    active_initial_parameters = [float(item[5]) for item in feature_settings if item[1]]
     active_parameter_count = len(active_feature_indices)
 
     if active_parameter_count == 0:
         raise ValueError("feature_settings 内で少なくとも1つの特徴量を True に設定してください。")
+
+    def validate_control_modes(context):
+        direct_autopilot = LaunchConfiguration('direct_autopilot').perform(context).lower()
+        csv_replay_mode = LaunchConfiguration('csv_replay_mode').perform(context).lower()
+        if direct_autopilot not in ('true', 'false'):
+            raise ValueError("direct_autopilot は true または false を指定してください。")
+        if direct_autopilot == 'true' and csv_replay_mode == 'true':
+            raise ValueError(
+                "direct_autopilot と csv_replay_mode は同時に有効化できません。"
+            )
+        return []
+
+    def create_rls_estimator_node(context):
+        use_csv_initial_parameters = LaunchConfiguration(
+            'use_csv_initial_parameters'
+        ).perform(context).lower()
+        if use_csv_initial_parameters not in ('true', 'false'):
+            raise ValueError(
+                "use_csv_initial_parameters は true または false を指定してください。"
+            )
+
+        initial_parameters = (
+            load_initial_parameters(
+                Path(LaunchConfiguration('initial_parameters_csv').perform(context)),
+                active_parameter_names,
+            )
+            if use_csv_initial_parameters == 'true'
+            else [0.0] * active_parameter_count
+        )
+        return [Node(
+            package='res-hr-simulate-hsc-ros2-unity',
+            executable='rls_estimator_node',
+            name='rls_estimator_node',
+            parameters=[{
+                'forgetting_factor': LaunchConfiguration('forgetting_factor'),
+                'parameter_count': active_parameter_count,
+                'feature_indices': active_feature_indices,
+                'feature_scales': active_feature_scales,
+                'parameter_names': active_parameter_names,
+                'initial_parameters': initial_parameters,
+            }],
+            output='screen',
+        )]
 
     # ノード定義
     # IOC計算ノードは/joystick/calc_resultsへ中間データを出力する。
@@ -159,6 +262,8 @@ def generate_launch_description():
             'k_3': LaunchConfiguration('k_3'),
             'alpha': LaunchConfiguration('ioc_alpha'),
             'k_w': LaunchConfiguration('k_w'),
+            'use_constant_forward_speed': LaunchConfiguration('direct_autopilot'),
+            'forward_speed': LaunchConfiguration('forward_speed'),
         }],
         output='screen',
     )
@@ -181,7 +286,15 @@ def generate_launch_description():
         executable='moza_joystick_bridge_node',
         name='moza_joystick_bridge_node',
         output='screen',
-        condition=IfCondition(LaunchConfiguration('use_moza')),
+        condition=IfCondition(
+            PythonExpression([
+                "'",
+                LaunchConfiguration('use_moza'),
+                "'.lower() == 'true' and '",
+                LaunchConfiguration('direct_autopilot'),
+                "'.lower() == 'false'",
+            ])
+        ),
     )
 
     # MOZA FFB: /joystick/target_rollを反力指令へ変換して送信する。
@@ -198,25 +311,28 @@ def generate_launch_description():
             'disable_ffb_on_update': True,  # トリガー押下中はRLS更新を行い、FFBを停止
         }],
         output='screen',
-        condition=IfCondition(LaunchConfiguration('use_ffb')),
+        condition=IfCondition(
+            PythonExpression([
+                "'",
+                LaunchConfiguration('use_ffb'),
+                "'.lower() == 'true' and '",
+                LaunchConfiguration('direct_autopilot'),
+                "'.lower() == 'false'",
+            ])
+        ),
     )
 
     # /joystick/calc_resultsから特徴量を逐次推定し、thetaを/rls/thetaへ出力。
-    rls_estimator_node = Node(
-        package='res-hr-simulate-hsc-ros2-unity',
-        executable='rls_estimator_node',
-        name='rls_estimator_node',
-        parameters=[{
-            'forgetting_factor': LaunchConfiguration('forgetting_factor'),
-        }],
-        output='screen',
-    )
+    rls_estimator_node = OpaqueFunction(function=create_rls_estimator_node)
 
     # 通常モード: target_rollを/joystick/target_rollへ配信。
     rlshsc_integrator_node_normal = Node(
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rlshsc_integrator_node',
         name='rlshsc_integrator_node',
+        parameters=[{
+            'direct_autopilot': LaunchConfiguration('direct_autopilot'),
+        }],
         output='screen',
         condition=UnlessCondition(LaunchConfiguration('csv_replay_mode')),
     )
@@ -226,6 +342,9 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rlshsc_integrator_node',
         name='rlshsc_integrator_node',
+        parameters=[{
+            'direct_autopilot': LaunchConfiguration('direct_autopilot'),
+        }],
         remappings=[
             ('/joystick/target_roll', '/rlshsc/target_roll'),
         ],
@@ -254,11 +373,15 @@ def generate_launch_description():
         k3_arg,
         ioc_alpha_arg,
         k_w_arg,
+        direct_autopilot_arg,
+        forward_speed_arg,
 
         # RLS-HSC出力設定
         ioc_gain_arg,
         rls_gain_arg,
         forgetting_factor_arg,
+        use_csv_initial_parameters_arg,
+        initial_parameters_csv_arg,
 
         # 経路追従設定
         path_tracking_arg,
@@ -275,6 +398,8 @@ def generate_launch_description():
         csv_replay_target_source_arg,
         csv_replay_direct_joystick_state_arg,
         csv_replay_invert_ffb_arg,
+
+        OpaqueFunction(function=validate_control_modes),
 
         # ノード
         ioc_calculator_node,
