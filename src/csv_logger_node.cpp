@@ -20,7 +20,8 @@ public:
   {
     // パラメータの宣言（dt=0.01s の場合、10秒間で1000ステップ）
     this->declare_parameter<int>("steps", 10000);
-    this->declare_parameter<std::string>("output_dir", "/home/hurolab/Programs/colcon_ws/data/datafiles");
+    this->declare_parameter<std::string>(
+      "output_dir", "/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles");
     this->declare_parameter<int>("rls_parameter_count", 10);
     this->declare_parameter<std::vector<std::string>>(
       "parameter_names",

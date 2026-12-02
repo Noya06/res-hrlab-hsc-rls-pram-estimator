@@ -163,6 +163,9 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='csv_logger_node',
         name='csv_logger_node',
+        parameters=[{
+            'output_dir': LaunchConfiguration('output_dir'),
+        }],
         output='screen',
     )
 
