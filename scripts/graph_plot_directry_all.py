@@ -9,25 +9,24 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-# Unityの指定パラメータ設定 (SplinePathGenerator.cs と同じ計算式)
-START_Z = -1.0
-MAIN_AMPLITUDE = 1.0
-MAIN_WAVELENGTH = 20.0
-SUB_AMPLITUDE = 1.0
-SUB_WAVELENGTH = 10.0
-
-K1 = 2.0 * np.pi / MAIN_WAVELENGTH
-K2 = 2.0 * np.pi / SUB_WAVELENGTH
+POSITION_X_COLUMN = 'position_x'
+POSITION_Z_COLUMN = 'position_z'
 
 
-def calc_path_y_and_angle(x_val):
-    dz = x_val - START_Z
-    y_p = MAIN_AMPLITUDE * np.sin(dz * K1) + SUB_AMPLITUDE * np.sin(dz * K2)
-    dy_dx = (
-        MAIN_AMPLITUDE * K1 * np.cos(dz * K1)
-        + SUB_AMPLITUDE * K2 * np.cos(dz * K2)
+def calc_trajectory_from_dataframe(df: pd.DataFrame, max_elapsed: float):
+    """CSVの位置を前進方向のz、横方向のxの順に返す。"""
+    required_columns = {'time', POSITION_X_COLUMN, POSITION_Z_COLUMN}
+    missing_columns = required_columns.difference(df.columns)
+    if missing_columns:
+        missing = ', '.join(sorted(missing_columns))
+        raise ValueError(f"必要な走行位置列がありません: {missing}")
+
+    elapsed = df['time'] - df['time'].iloc[0]
+    mask = elapsed <= max_elapsed
+    return (
+        df.loc[mask, POSITION_Z_COLUMN].to_numpy(dtype=float),
+        df.loc[mask, POSITION_X_COLUMN].to_numpy(dtype=float),
     )
-    return y_p, np.arctan(dy_dx)
 
 
 PARAM_LABEL_MAP = {
@@ -55,28 +54,9 @@ PARAM_LABEL_MAP = {
 
 
 def calc_trajectory_from_csv(csv_path: Path):
-    """CSVから運動学に基づく機体位置を算出する。"""
+    """CSVに記録されたUnityのx-z位置を算出する。"""
     df_item = pd.read_csv(csv_path, comment='#')
-    dt_item = np.diff(df_item['time']).mean()
-    time_elapsed = df_item['time'] - df_item['time'].iloc[0]
-    mask = time_elapsed <= 100.0
-
-    x_arr = np.zeros(len(df_item))
-    y_arr = np.zeros(len(df_item))
-    y_init, _ = calc_path_y_and_angle(x_arr[0])
-    y_arr[0] = y_init + (
-        df_item.loc[0, 'e_2'] if 'e_2' in df_item.columns else 0.0
-    )
-
-    for i in range(1, len(df_item)):
-        v_xi = df_item.loc[i, 'v_xi'] if 'v_xi' in df_item.columns else 0.0
-        e3 = df_item.loc[i, 'e_3'] if 'e_3' in df_item.columns else 0.0
-        _, theta_path = calc_path_y_and_angle(x_arr[i - 1])
-        psi = theta_path + e3
-        x_arr[i] = x_arr[i - 1] + v_xi * np.cos(psi) * dt_item
-        y_arr[i] = y_arr[i - 1] + v_xi * np.sin(psi) * dt_item
-
-    return x_arr[mask], y_arr[mask]
+    return calc_trajectory_from_dataframe(df_item, max_elapsed=100.0)
 
 
 def get_path_label_and_color(stem: str) -> tuple[str, str]:
@@ -102,21 +82,11 @@ def plot_single_csv(csv_path: Path, csv_files: list[Path], show: bool = False) -
         print(f"[Skip] 有効なデータ行または time 列がありません: {csv_path.name}")
         return False
 
-    dt = np.diff(df['time']).mean()
-    x = np.zeros(len(df))
-    y = np.zeros(len(df))
-    y_init, _ = calc_path_y_and_angle(x[0])
-    y[0] = y_init + (df.loc[0, 'e_2'] if 'e_2' in df.columns else 0.0)
-
-    for i in range(1, len(df)):
-        v_xi = df.loc[i, 'v_xi'] if 'v_xi' in df.columns else 0.0
-        e3 = df.loc[i, 'e_3'] if 'e_3' in df.columns else 0.0
-        _, theta_path = calc_path_y_and_angle(x[i - 1])
-        psi = theta_path + e3
-        x[i] = x[i - 1] + v_xi * np.cos(psi) * dt
-        y[i] = y[i - 1] + v_xi * np.sin(psi) * dt
-
-    y_path, _ = calc_path_y_and_angle(x)
+    try:
+        x, y = calc_trajectory_from_dataframe(df, max_elapsed=50.0)
+    except ValueError as e:
+        print(f"[Skip] 走行位置を描画できません: {csv_path.name} ({e})")
+        return False
 
     plt.rcParams.update({
         'font.size': 28,
@@ -127,37 +97,23 @@ def plot_single_csv(csv_path: Path, csv_files: list[Path], show: bool = False) -
     })
 
     def plot_trajectory(ax):
-        mask_50s = (df['time'] - df['time'].iloc[0]) <= 50.0
         label, color = get_path_label_and_color(csv_path.stem)
         ax.plot(
-            x[mask_50s], y_path[mask_50s], label='Reference Path',
-            color='gray', linestyle='--', linewidth=3.5, zorder=1,
-        )
-        ax.plot(
-            x[mask_50s], y[mask_50s], label=label,
+            x, y, label=label,
             color=color, linewidth=3.5, zorder=2,
         )
-        ax.set_xlabel('x [m]')
-        ax.set_ylabel('y [m]')
+        ax.set_xlabel('z [m]')
+        ax.set_ylabel('x [m]')
         ax.grid(True, linestyle=':', alpha=0.7)
         ax.legend(fontsize=26)
         ax.axis('equal')
 
     def plot_combined_trajectory(ax):
-        ref_plotted = False
         for i, csv_file in enumerate(csv_files):
             try:
                 x_item, y_item = calc_trajectory_from_csv(csv_file)
                 if len(x_item) == 0:
                     continue
-
-                if not ref_plotted:
-                    y_ref, _ = calc_path_y_and_angle(x_item)
-                    ax.plot(
-                        x_item, y_ref, label='Reference Path', color='gray',
-                        linestyle='--', linewidth=3.5, zorder=1,
-                    )
-                    ref_plotted = True
 
                 label, color = get_path_label_and_color(csv_file.stem)
                 ax.plot(
@@ -167,8 +123,8 @@ def plot_single_csv(csv_path: Path, csv_files: list[Path], show: bool = False) -
             except Exception as e:
                 print(f"[Warning] 合成プロット失敗 ({csv_file.name}): {e}")
 
-        ax.set_xlabel('x [m]')
-        ax.set_ylabel('y [m]')
+        ax.set_xlabel('z [m]')
+        ax.set_ylabel('x [m]')
         ax.grid(True, linestyle=':', alpha=0.7)
         ax.legend(fontsize=24, loc='best')
         ax.axis('equal')

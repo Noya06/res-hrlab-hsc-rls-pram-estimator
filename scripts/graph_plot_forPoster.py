@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 # ---------------------------------------------------------
 workspace_dir = Path(__file__).resolve().parents[3]
 # プロット対象のCSV指定（ファイルが存在しない場合は最新のCSVを自動選択）
-filename = workspace_dir / 'data' / 'result_20261130_204356_steps10000.csv'
+filename = workspace_dir / 'data' / 'result_20261202_201242_steps10000.csv'
 if not filename.exists():
     candidates = sorted((workspace_dir / 'data').glob('*.csv'))
     if candidates:
@@ -21,49 +21,19 @@ df = pd.read_csv(filename, comment='#')
 output_dir = filename.parent / f"plots_{filename.stem}"
 output_dir.mkdir(parents=True, exist_ok=True)
 
-# 時間刻み dt の計算
-dt = np.diff(df['time']).mean()
-
 # ---------------------------------------------------------
-# 2. 運動学に基づく機体位置 (x, y) および 正解Path の算出
+# 2. CSVに記録されたUnityの位置
 # ---------------------------------------------------------
-start_z = -1.0
-main_amplitude = 1.0
-main_wavelength = 20.0
-sub_amplitude = 1.0
-sub_wavelength = 10.0
+position_columns = {'position_x', 'position_z'}
+missing_position_columns = position_columns.difference(df.columns)
+if missing_position_columns:
+    missing = ', '.join(sorted(missing_position_columns))
+    raise ValueError(f"走行位置を描画するための列がありません: {missing}")
 
-k1 = 2.0 * np.pi / main_wavelength
-k2 = 2.0 * np.pi / sub_wavelength
-
-def calc_path_y_and_angle(x_val):
-    dz = x_val - start_z
-    y_p = main_amplitude * np.sin(dz * k1) + sub_amplitude * np.sin(dz * k2)
-    dy_dx = (main_amplitude * k1 * np.cos(dz * k1)
-             + sub_amplitude * k2 * np.cos(dz * k2))
-    theta_p = np.arctan(dy_dx)
-    return y_p, theta_p
-
-x = np.zeros(len(df))
-y = np.zeros(len(df))
-
-y_init, _ = calc_path_y_and_angle(x[0])
-y[0] = y_init + (df.loc[0, 'e_2'] if 'e_2' in df.columns else 0.0)
-
-for i in range(1, len(df)):
-    v_xi = df.loc[i, 'v_xi']
-    e3 = df.loc[i, 'e_3']
-
-    _, theta_path = calc_path_y_and_angle(x[i - 1])
-    psi = theta_path + e3
-
-    dx = v_xi * np.cos(psi) * dt
-    dy = v_xi * np.sin(psi) * dt
-
-    x[i] = x[i - 1] + dx
-    y[i] = y[i - 1] + dy
-
-y_path, _ = calc_path_y_and_angle(x)
+elapsed = df['time'] - df['time'].iloc[0]
+trajectory_mask = elapsed <= 50.0
+x = df.loc[trajectory_mask, 'position_z'].to_numpy(dtype=float)
+y = df.loc[trajectory_mask, 'position_x'].to_numpy(dtype=float)
 
 # ---------------------------------------------------------
 # 3. グラフ描画用の共通設定・関数定義（ポスター用：文字と凡例をさらに拡大）
@@ -100,28 +70,20 @@ param_label_map = {
 }
 
 def calc_trajectory_from_csv(csv_path: Path):
-    """CSVから運動学に基づく機体位置 (x, y, 最初の50s) を算出する"""
+    """CSVから記録済みのUnity位置 (x, z) を抽出する。"""
     df_item = pd.read_csv(csv_path, comment='#')
-    dt_item = np.diff(df_item['time']).mean()
-    time_elapsed = df_item['time'] - df_item['time'].iloc[0]
-    mask = time_elapsed <= 100.0
+    required_columns = {'time', 'position_x', 'position_z'}
+    missing_columns = required_columns.difference(df_item.columns)
+    if missing_columns:
+        missing = ', '.join(sorted(missing_columns))
+        raise ValueError(f"必要な走行位置列がありません: {missing}")
 
-    x_arr = np.zeros(len(df_item))
-    y_arr = np.zeros(len(df_item))
-    y_init_item, _ = calc_path_y_and_angle(x_arr[0])
-    y_arr[0] = y_init_item + (df_item.loc[0, 'e_2'] if 'e_2' in df_item.columns else 0.0)
-
-    for i in range(1, len(df_item)):
-        v_xi = df_item.loc[i, 'v_xi'] if 'v_xi' in df_item.columns else 0.0
-        e3 = df_item.loc[i, 'e_3'] if 'e_3' in df_item.columns else 0.0
-        _, theta_p = calc_path_y_and_angle(x_arr[i - 1])
-        psi = theta_p + e3
-        dx = v_xi * np.cos(psi) * dt_item
-        dy = v_xi * np.sin(psi) * dt_item
-        x_arr[i] = x_arr[i - 1] + dx
-        y_arr[i] = y_arr[i - 1] + dy
-
-    return x_arr[mask], y_arr[mask]
+    elapsed = df_item['time'] - df_item['time'].iloc[0]
+    mask = elapsed <= 100.0
+    return (
+        df_item.loc[mask, 'position_z'].to_numpy(dtype=float),
+        df_item.loc[mask, 'position_x'].to_numpy(dtype=float),
+    )
 
 def get_path_label_and_color(stem: str) -> tuple[str, str]:
     """CSVファイル名から凡例ラベルと色を取得"""
@@ -134,19 +96,13 @@ def get_path_label_and_color(stem: str) -> tuple[str, str]:
     return stem, 'purple'
 
 def plot_trajectory(ax):
-    """1. 走行経路 (Vehicle Trajectory vs Reference Path, はじめの50s分)"""
-    mask_50s = (df['time'] - df['time'].iloc[0]) <= 50.0
-    x_50s = x[mask_50s]
-    y_50s = y[mask_50s]
-    y_path_50s = y_path[mask_50s]
-
+    """1. 走行経路 (はじめの50s分)"""
     label, color = get_path_label_and_color(filename.stem)
-    ax.plot(x_50s, y_path_50s, label='Reference Path', color='gray', linestyle='--', linewidth=3.5, zorder=1)
-    ax.plot(x_50s, y_50s, label=label, color=color, linewidth=3.5, zorder=2)
+    ax.plot(x, y, label=label, color=color, linewidth=3.5, zorder=2)
 
     # グラフタイトルはなし
-    ax.set_xlabel('x [m]')
-    ax.set_ylabel('y [m]')
+    ax.set_xlabel('z [m]')
+    ax.set_ylabel('x [m]')
     ax.grid(True, linestyle=':', alpha=0.7)
     ax.legend(fontsize=26)
     ax.axis('equal')
@@ -155,17 +111,11 @@ def plot_combined_trajectory(ax):
     """2. すべてのCSVの走行経路を合成プロット (はじめの50s分)"""
     csv_files = sorted((workspace_dir / 'data').glob('*.csv'))
 
-    ref_plotted = False
     for i, csv_file in enumerate(csv_files):
         try:
             x_item, y_item = calc_trajectory_from_csv(csv_file)
             if len(x_item) == 0:
                 continue
-
-            if not ref_plotted:
-                y_ref, _ = calc_path_y_and_angle(x_item)
-                ax.plot(x_item, y_ref, label='Reference Path', color='gray', linestyle='--', linewidth=3.5, zorder=1)
-                ref_plotted = True
 
             label, color = get_path_label_and_color(csv_file.stem)
             ax.plot(x_item, y_item, label=label, color=color, linewidth=3.5, alpha=0.85, zorder=2 + i)
@@ -173,8 +123,8 @@ def plot_combined_trajectory(ax):
             print(f"[Warning] 合成プロット失敗 ({csv_file.name}): {e}")
 
     # グラフタイトルはなし
-    ax.set_xlabel('x [m]')
-    ax.set_ylabel('y [m]')
+    ax.set_xlabel('z [m]')
+    ax.set_ylabel('x [m]')
     ax.grid(True, linestyle=':', alpha=0.7)
     ax.legend(fontsize=24, loc='best')
     ax.axis('equal')

@@ -12,54 +12,17 @@ workspace_dir = Path(__file__).resolve().parents[3]
 filename = workspace_dir / 'data' / 'まともに動かず_result_20261117_001637_steps10000.csv'
 df = pd.read_csv(filename, comment='#')
 
-# 時間刻み dt の計算
-dt = np.diff(df['time']).mean()
-
 # ---------------------------------------------------------
-# 2. 運動学に基づく機体位置 (x, y) および 正解Path の算出
+# 2. CSVに記録されたUnityの位置
 # ---------------------------------------------------------
-# Unityの指定パラメータ設定 (SplinePathGenerator.cs と同じ計算式)
-start_z = -1.0
-main_amplitude = 1.0
-main_wavelength = 20.0
-sub_amplitude = 1.0
-sub_wavelength = 10.0
+position_columns = {'position_x', 'position_z'}
+missing_position_columns = position_columns.difference(df.columns)
+if missing_position_columns:
+    missing = ', '.join(sorted(missing_position_columns))
+    raise ValueError(f"走行位置を描画するための列がありません: {missing}")
 
-k1 = 2.0 * np.pi / main_wavelength
-k2 = 2.0 * np.pi / sub_wavelength
-
-def calc_path_y_and_angle(x_val):
-    dz = x_val - start_z
-    y_p = main_amplitude * np.sin(dz * k1) + sub_amplitude * np.sin(dz * k2)
-    # 経路の勾配 dy/dx から接線角 theta_path を算出
-    dy_dx = (main_amplitude * k1 * np.cos(dz * k1)
-             + sub_amplitude * k2 * np.cos(dz * k2))
-    theta_p = np.arctan(dy_dx)
-    return y_p, theta_p
-
-x = np.zeros(len(df))
-y = np.zeros(len(df))
-
-# 初期位置の補正（CSVに e_2 がある場合は初期横偏差を反映）
-y_init, _ = calc_path_y_and_angle(x[0])
-y[0] = y_init + (df.loc[0, 'e_2'] if 'e_2' in df.columns else 0.0)
-
-for i in range(1, len(df)):
-    v_xi = df.loc[i, 'v_xi']
-    e3   = df.loc[i, 'e_3']
-    
-    # 現在位置 x[i-1] における経路接線角を取得し、グローバル方位角 psi を算出
-    _, theta_path = calc_path_y_and_angle(x[i-1])
-    psi = theta_path + e3
-    
-    dx = v_xi * np.cos(psi) * dt
-    dy = v_xi * np.sin(psi) * dt
-    
-    x[i] = x[i-1] + dx
-    y[i] = y[i-1] + dy
-
-# 正解Pathのy座標（全区間）
-y_path, _ = calc_path_y_and_angle(x)
+x = df['position_z'].to_numpy(dtype=float)
+y = df['position_x'].to_numpy(dtype=float)
 
 # ---------------------------------------------------------
 # 3. グラフ描画の設定
@@ -78,12 +41,11 @@ plt.rcParams.update({
 # =========================================================
 fig1, axs1 = plt.subplots(2, 2, figsize=(16, 9))
 
-# --- 1行目左: x-y 座標 (機体の動き vs 正解Path) ---
+# --- 1行目左: z-x 座標 (進行方向を横軸に表示) ---
 axs1[0, 0].plot(x, y, label='Vehicle Trajectory', color='blue', linewidth=2)
-axs1[0, 0].plot(x, y_path, label='Reference Path', color='red', linestyle='--', linewidth=2)
-axs1[0, 0].set_title('Vehicle Trajectory vs Reference Path')
-axs1[0, 0].set_xlabel('x [m]')
-axs1[0, 0].set_ylabel('y [m]')
+axs1[0, 0].set_title('Vehicle Trajectory')
+axs1[0, 0].set_xlabel('z [m]')
+axs1[0, 0].set_ylabel('x [m]')
 axs1[0, 0].grid(True, linestyle=':', alpha=0.7)
 axs1[0, 0].legend()
 axs1[0, 0].axis('equal')

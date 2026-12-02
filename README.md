@@ -127,6 +127,7 @@ ros2 launch res-hr-simulate-hsc-ros2-unity launch_csv_replay.py \
 | `invert_steering` | ジョイスティック左右軸と旋回方向を反転するか | `true` |
 | `steps` | CSV記録ステップ数 | `10000` |
 | `output_dir` | CSV保存先 | `data/datafiles` |
+| `robot_state_topic` | Unity状態の購読トピック | `/real_robot/state` |
 | `csv_replay_mode` | CSV再生＆オンラインチューニングモードの有効化 | `false` |
 | `csv_replay_path` | 再生に使用するCSVファイルパス | `data/hum_result_20261120_210608_steps10000.csv` |
 | `csv_replay_target_source` | ジョイスティック駆動に用いる列 (`phi_hum` / `target_roll`) | `phi_hum` |
@@ -226,7 +227,9 @@ FFB出力には一次ローパスを適用し、急な反力変化を抑えて�
 
 ### csv_logger_node
 
-`/rlshsc/calc_results`と`/real_robot_hum/state`を受信し、CSVへ保存します。
+`/rlshsc/calc_results`と`robot_state_topic`で指定したUnity状態トピックを受信し、CSVへ保存します。
+既定値はUnityのBuild Settingsに登録された`SampleScene`の`/real_robot/state`です。
+状態メッセージを一度も受信していない間は、初期値0をCSVに記録しないように行を保留します。
 CSVにはIOC出力`phi_ioc`、RLS補正値`rls_prediction`、および加算後の
 `target_roll`が記録されます。さらに、同じサンプル時刻のジョイスティック入力
 `joystick_x`、`joystick_y`、人間側へ戻った操舵角`phi_hum`、およびRLS推定パラメータ
@@ -303,7 +306,7 @@ python3 src/res-hrlab-hsc-rls-pram-estimator/scripts/graph_plot.py
 
 既存の古いCSVに追加列がない場合、追加グラフは空欄として表示されます。
 
-`/real_robot_hum/state`の位置・姿勢データ:
+状態トピックの位置・姿勢データ:
 
 ```text
 data[0] = Unity position.x

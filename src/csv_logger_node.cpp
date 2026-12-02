@@ -22,6 +22,7 @@ public:
     this->declare_parameter<int>("steps", 10000);
     this->declare_parameter<std::string>(
       "output_dir", "/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles");
+    this->declare_parameter<std::string>("robot_state_topic", "/real_robot/state");
     this->declare_parameter<int>("rls_parameter_count", 10);
     this->declare_parameter<std::vector<std::string>>(
       "parameter_names",
@@ -41,6 +42,7 @@ public:
     // パラメータの取得
     this->get_parameter("steps", max_steps_);
     this->get_parameter("output_dir", output_dir_);
+    this->get_parameter("robot_state_topic", robot_state_topic_);
     this->get_parameter("rls_parameter_count", rls_parameter_count_);
     this->get_parameter("parameter_names", parameter_names_);
     if (rls_parameter_count_ <= 0) {
@@ -59,8 +61,10 @@ public:
       std::bind(&CsvLoggerNode::calc_results_callback, this, std::placeholders::_1));
 
     state_sub_ = this->create_subscription<std_msgs::msg::Float64MultiArray>(
-      "/real_robot_hum/state", 10,
+      robot_state_topic_, 10,
       std::bind(&CsvLoggerNode::state_callback, this, std::placeholders::_1));
+    RCLCPP_INFO(
+      this->get_logger(), "Unity状態トピックを購読します: %s", robot_state_topic_.c_str());
 
     // CSV保存トリガーの購読
     save_trigger_sub_ = this->create_subscription<std_msgs::msg::Bool>(
@@ -113,7 +117,7 @@ private:
 
   void calc_results_callback(const std_msgs::msg::Float64MultiArray::SharedPtr msg)
   {
-    if (step_count_ >= max_steps_) {
+    if (calc_result_count_ >= max_steps_) {
       RCLCPP_INFO_ONCE(this->get_logger(), "指定記録ステップ数 (%d) に達しました。新規記録を一時停止します。", max_steps_);
       publish_simulation_done();
       return;
@@ -128,6 +132,19 @@ private:
         this->get_logger(), *this->get_clock(), 5000,
         "統合ログの列数が不足しています (received=%zu, expected=%zu)",
         msg->data.size(), expected_size);
+      return;
+    }
+
+    calc_result_count_++;
+
+    if (!state_received_) {
+      RCLCPP_WARN_THROTTLE(
+        this->get_logger(), *this->get_clock(), 5000,
+        "Unity状態をまだ受信していないため、CSV行を記録しません (%s)",
+        robot_state_topic_.c_str());
+      if (calc_result_count_ >= max_steps_) {
+        publish_simulation_done();
+      }
       return;
     }
 
@@ -162,7 +179,7 @@ private:
     records_.push_back(row);
     step_count_++;
 
-    if (step_count_ >= max_steps_) {
+    if (calc_result_count_ >= max_steps_) {
       publish_simulation_done();
     }
   }
@@ -172,7 +189,7 @@ private:
     if (msg->data.size() < 3) {
       RCLCPP_WARN_ONCE(
         this->get_logger(),
-        "/real_robot_hum/stateには位置x、位置z、yawが必要です。");
+        "%sには位置x、位置z、yawが必要です。", robot_state_topic_.c_str());
       return;
     }
 
@@ -306,6 +323,7 @@ private:
   {
     records_.clear();
     step_count_ = 0;
+    calc_result_count_ = 0;
     simulation_done_published_ = false;
     csv_saved_published_ = false;
   }
@@ -333,7 +351,9 @@ private:
   int rls_parameter_count_ = 10;
   std::vector<std::string> parameter_names_;
   std::string output_dir_;
+  std::string robot_state_topic_;
   int step_count_ = 0;
+  int calc_result_count_ = 0;
   bool simulation_done_published_ = false;
   bool csv_saved_published_ = false;
   bool pending_reset_ = false;

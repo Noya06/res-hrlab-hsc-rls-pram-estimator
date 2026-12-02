@@ -12,6 +12,11 @@ def generate_launch_description():
         default_value='/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles',
         description='CSV出力ディレクトリ',
     )
+    robot_state_topic_arg = DeclareLaunchArgument(
+        'robot_state_topic',
+        default_value='/real_robot/state',
+        description='Unityが発行するロボット状態トピック',
+    )
     steps_arg = DeclareLaunchArgument(
         'steps',
         default_value='10000',
@@ -165,6 +170,7 @@ def generate_launch_description():
         name='csv_logger_node',
         parameters=[{
             'output_dir': LaunchConfiguration('output_dir'),
+            'robot_state_topic': LaunchConfiguration('robot_state_topic'),
         }],
         output='screen',
     )
@@ -200,6 +206,9 @@ def generate_launch_description():
         package='res-hr-simulate-hsc-ros2-unity',
         executable='rls_estimator_node',
         name='rls_estimator_node',
+        parameters=[{
+            'forgetting_factor': LaunchConfiguration('forgetting_factor'),
+        }],
         output='screen',
     )
 
@@ -237,6 +246,7 @@ def generate_launch_description():
     return LaunchDescription([
         # 実験・ログ設定
         output_dir_arg,
+        robot_state_topic_arg,
         steps_arg,
 
         # IOC制御設定
