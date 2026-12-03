@@ -12,7 +12,7 @@ from launch_ros.actions import Node
 
 INITIAL_PARAMETERS_CSV = Path(
     '/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles/'
-    'outside_1_hum_result_20261202_210431_steps10000.csv'
+    'inside_1_hum_result_20261202_202031_steps10000.csv'
 )
 
 
@@ -332,6 +332,8 @@ def generate_launch_description():
         name='rlshsc_integrator_node',
         parameters=[{
             'direct_autopilot': LaunchConfiguration('direct_autopilot'),
+            'ioc_gain': LaunchConfiguration('ioc_gain'),
+            'rls_gain': LaunchConfiguration('rls_gain'),
         }],
         output='screen',
         condition=UnlessCondition(LaunchConfiguration('csv_replay_mode')),
@@ -344,6 +346,8 @@ def generate_launch_description():
         name='rlshsc_integrator_node',
         parameters=[{
             'direct_autopilot': LaunchConfiguration('direct_autopilot'),
+            'ioc_gain': LaunchConfiguration('ioc_gain'),
+            'rls_gain': LaunchConfiguration('rls_gain'),
         }],
         remappings=[
             ('/joystick/target_roll', '/rlshsc/target_roll'),

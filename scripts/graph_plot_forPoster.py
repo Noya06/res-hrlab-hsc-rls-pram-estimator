@@ -8,12 +8,34 @@ import matplotlib.pyplot as plt
 # 1. データ読み込みと出力ディレクトリの作成
 # ---------------------------------------------------------
 workspace_dir = Path(__file__).resolve().parents[3]
-# プロット対象のCSV指定（ファイルが存在しない場合は最新のCSVを自動選択）
-filename = workspace_dir / 'data' / 'result_20261202_201242_steps10000.csv'
-if not filename.exists():
-    candidates = sorted((workspace_dir / 'data').glob('*.csv'))
-    if candidates:
+# 比較するCSVをここに列挙する。相対パスはworkspace/dataからの相対。
+# 先頭のCSVを単体グラフと出力先の基準にする。空リストなら同じフォルダ内を比較。
+CSV_FILES = [
+    Path('datafiles/no_result_20261202_233945_steps10000.csv'),
+    Path('datafiles/inside_2_hum_result_20261202_234157_steps10000.csv'),
+    Path('datafiles/inside_2_comjoy_result_20261203_001257_steps10000.csv'),
+]
+
+if CSV_FILES:
+    csv_files = [
+        path if path.is_absolute() else workspace_dir / 'data' / path
+        for path in CSV_FILES
+    ]
+    missing_files = [path for path in csv_files if not path.is_file()]
+    if missing_files:
+        raise FileNotFoundError(
+            '指定されたCSVファイルがありません: '
+            + ', '.join(str(path) for path in missing_files)
+        )
+    filename = csv_files[0]
+else:
+    filename = workspace_dir / 'data' / 'result_20261202_201242_steps10000.csv'
+    if not filename.exists():
+        candidates = sorted((workspace_dir / 'data').glob('*.csv'))
+        if not candidates:
+            raise FileNotFoundError(f'プロット対象のCSVがありません: {filename.parent}')
         filename = candidates[-1]
+    csv_files = sorted(filename.parent.glob('*.csv'))
 
 df = pd.read_csv(filename, comment='#')
 
@@ -103,14 +125,17 @@ def plot_trajectory(ax):
     # グラフタイトルはなし
     ax.set_xlabel('z [m]')
     ax.set_ylabel('x [m]')
+    ax.xaxis.label.set_size(17)
+    ax.yaxis.label.set_size(17)
+    ax.tick_params(labelsize=14)
+    ax.set_xlim(0, 50)
+    ax.set_ylim(-10, 10)
+    ax.set_aspect(1, adjustable='box')
     ax.grid(True, linestyle=':', alpha=0.7)
-    ax.legend(fontsize=26)
-    ax.axis('equal')
+    ax.legend(fontsize=13)
 
 def plot_combined_trajectory(ax):
-    """2. すべてのCSVの走行経路を合成プロット (はじめの50s分)"""
-    csv_files = sorted((workspace_dir / 'data').glob('*.csv'))
-
+    """2. 指定されたCSVの走行経路を合成プロットする。"""
     for i, csv_file in enumerate(csv_files):
         try:
             x_item, y_item = calc_trajectory_from_csv(csv_file)
@@ -125,9 +150,14 @@ def plot_combined_trajectory(ax):
     # グラフタイトルはなし
     ax.set_xlabel('z [m]')
     ax.set_ylabel('x [m]')
+    ax.xaxis.label.set_size(17)
+    ax.yaxis.label.set_size(17)
+    ax.tick_params(labelsize=14)
+    ax.set_xlim(0, 50)
+    ax.set_ylim(-10, 10)
+    ax.set_aspect(1, adjustable='box')
     ax.grid(True, linestyle=':', alpha=0.7)
-    ax.legend(fontsize=24, loc='best')
-    ax.axis('equal')
+    ax.legend(fontsize=10, loc='best')
 
 def plot_rmse(ax):
     """3. 予測誤差の累積RMSE"""

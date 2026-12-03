@@ -183,7 +183,7 @@ RLS-HSC統合時の出力は、次式で計算されます。
 target_roll = ioc_gain * phi_ioc + rls_gain * rls_prediction
 ```
 
-`ioc_gain`と`rls_gain`はlaunch引数で調整でき、既定値はどちらも`1.0`です。
+`ioc_gain`と`rls_gain`はlaunch引数で調整でき、既定値はそれぞれ`1.0`と`0.1`です。
 例えばRLS補正を半分にする場合は`rls_gain:=0.5`を指定します。
 
 `use_path_tracking:=false`の場合は、`/joystick/joystick_state`の入力を使用します。

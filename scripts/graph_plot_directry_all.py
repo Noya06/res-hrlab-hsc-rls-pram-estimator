@@ -104,9 +104,14 @@ def plot_single_csv(csv_path: Path, csv_files: list[Path], show: bool = False) -
         )
         ax.set_xlabel('z [m]')
         ax.set_ylabel('x [m]')
+        ax.xaxis.label.set_size(17)
+        ax.yaxis.label.set_size(17)
+        ax.tick_params(labelsize=14)
+        ax.set_xlim(0, 50)
+        ax.set_ylim(-10, 10)
+        ax.set_aspect(1, adjustable='box')
         ax.grid(True, linestyle=':', alpha=0.7)
-        ax.legend(fontsize=26)
-        ax.axis('equal')
+        ax.legend(fontsize=13)
 
     def plot_combined_trajectory(ax):
         for i, csv_file in enumerate(csv_files):
@@ -125,9 +130,14 @@ def plot_single_csv(csv_path: Path, csv_files: list[Path], show: bool = False) -
 
         ax.set_xlabel('z [m]')
         ax.set_ylabel('x [m]')
+        ax.xaxis.label.set_size(17)
+        ax.yaxis.label.set_size(17)
+        ax.tick_params(labelsize=14)
+        ax.set_xlim(0, 50)
+        ax.set_ylim(-10, 10)
+        ax.set_aspect(1, adjustable='box')
         ax.grid(True, linestyle=':', alpha=0.7)
-        ax.legend(fontsize=24, loc='best')
-        ax.axis('equal')
+        ax.legend(fontsize=2.4, loc='best')
 
     def plot_rmse(ax):
         has_rmse = 'rls_rmse' in df.columns
