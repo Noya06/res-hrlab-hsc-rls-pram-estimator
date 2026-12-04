@@ -45,10 +45,11 @@ ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
 
 ### 4. ジョイスティックを使わない自動操縦
 
-IOCとRLSの操舵出力を`/real_robot/twist`へ直接送り、MOZA入力/FFBを起動せずに
-機体を制御する場合は`direct_autopilot:=true`を指定します。
-`forward_speed`で固定前進速度を指定できます。Unityから`/target/robot_errors`が
-届くことを確認してから使用してください。
+MOZA入力/FFBを使わずUnityのDummyJoystickで操舵する場合は、
+`direct_autopilot:=true`を指定します。IOC+RLSの`target_roll`をDummyJoystickが受け、
+`/joystick/joystick_state`へ変換します。機体への指令は通常のジョイスティック時と同じく、
+この状態入力を使って生成されます。`forward_speed`で前進速度を指定できます。
+Unityから`/target/robot_errors`が届き、DummyJoystickPublisherがシーン内で有効になっていることを確認してください。
 
 ```bash
 ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
@@ -200,12 +201,11 @@ target_roll = ioc_gain * phi_ioc + rls_gain * rls_prediction
 このモードでは `potA` が前後速度、`potB` が左右操舵に使われます。
 どちらも中心値は `512`、端までの幅は `512` として `-1〜1` に変換されます。
 
-`direct_autopilot:=true`の場合は、MOZA入力/FFBを起動せず、
-IOCとRLSを統合した`target_roll`を`/real_robot/twist.angular.z`へ直接送信します。
-前進速度は`forward_speed`から与え、旋回の計算には`/target/robot_errors`の
-最新値を使用します。このモードではUnityからの誤差入力とRLS thetaの受信が必要です。
-また、`/joystick/dummy_enabled`でUnityの`DummyJoystickPublisher`を有効化し、
-`/joystick/target_roll`をもとに`/joystick/joystick_state`を生成します。
+`direct_autopilot:=true`の場合はMOZA入力/FFBを起動せず、
+`/joystick/dummy_enabled`でUnityの`DummyJoystickPublisher`を有効化します。
+統合ノードが出力する`/joystick/target_roll`をDummyJoystickが
+`/joystick/joystick_state`に変換し、通常のジョイスティック入力と同じ経路で機体を制御します。
+このモードではUnityからの誤差入力とRLS thetaの受信が必要です。
 
 ### moza_joystick_bridge_node
 

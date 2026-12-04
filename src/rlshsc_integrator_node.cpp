@@ -216,16 +216,10 @@ private:
     log_msg.data.insert(log_msg.data.end(), rls_p_diag_.begin(), rls_p_diag_.end());
     log_pub_->publish(log_msg);
 
-    geometry_msgs::msg::Twist twist;
-    if (msg->data.size() > 8) {
+    if (joystick_received_ && msg->data.size() > 8) {
+      geometry_msgs::msg::Twist twist;
       twist.linear.x = msg->data[7];
       twist.linear.y = msg->data[8];
-    }
-    if (direct_autopilot_) {
-      twist.angular.z = target_roll;
-      twist_pub_->publish(twist);
-    } else if (joystick_received_) {
-      // UnityへはFFB指令ではなく、ジョイスティックから戻った人間入力を送る。
       twist.angular.z = phi_hum_;
       twist_pub_->publish(twist);
     }
