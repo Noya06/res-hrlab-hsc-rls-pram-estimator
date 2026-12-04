@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <memory>
@@ -7,6 +8,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <geometry_msgs/msg/twist.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <std_msgs/msg/float64_multi_array.hpp>
 
@@ -83,6 +85,11 @@ public:
     twist_pub_ = create_publisher<geometry_msgs::msg::Twist>("/real_robot/twist", 10);
     phi_pub_ = create_publisher<std_msgs::msg::Float64>("/rlshsc/phi_com_y", 10);
     log_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("/rlshsc/calc_results", 100);
+    dummy_joystick_enabled_pub_ =
+      create_publisher<std_msgs::msg::Bool>("/joystick/dummy_enabled", 10);
+    dummy_joystick_mode_timer_ = create_wall_timer(
+      std::chrono::seconds(1),
+      std::bind(&RlshscIntegratorNode::publish_dummy_joystick_mode, this));
     RCLCPP_INFO(get_logger(), "RLS-HSC統合ノードを起動しました (IOC + RLS加算)");
   }
 
@@ -100,6 +107,13 @@ public:
   }
 
 private:
+  void publish_dummy_joystick_mode()
+  {
+    std_msgs::msg::Bool msg;
+    msg.data = direct_autopilot_;
+    dummy_joystick_enabled_pub_->publish(msg);
+  }
+
   void theta_callback(const std_msgs::msg::Float64MultiArray::SharedPtr msg)
   {
     const std::size_t n = feature_indices_.size();
@@ -242,7 +256,9 @@ private:
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr target_roll_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr phi_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr log_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr dummy_joystick_enabled_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr twist_pub_;
+  rclcpp::TimerBase::SharedPtr dummy_joystick_mode_timer_;
 };
 
 int main(int argc, char ** argv)

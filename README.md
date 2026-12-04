@@ -204,6 +204,8 @@ target_roll = ioc_gain * phi_ioc + rls_gain * rls_prediction
 IOCとRLSを統合した`target_roll`を`/real_robot/twist.angular.z`へ直接送信します。
 前進速度は`forward_speed`から与え、旋回の計算には`/target/robot_errors`の
 最新値を使用します。このモードではUnityからの誤差入力とRLS thetaの受信が必要です。
+また、`/joystick/dummy_enabled`でUnityの`DummyJoystickPublisher`を有効化し、
+`/joystick/target_roll`をもとに`/joystick/joystick_state`を生成します。
 
 ### moza_joystick_bridge_node
 

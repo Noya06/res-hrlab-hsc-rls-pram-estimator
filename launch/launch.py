@@ -12,7 +12,7 @@ from launch_ros.actions import Node
 
 INITIAL_PARAMETERS_CSV = Path(
     '/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles/'
-    'inside_1_hum_result_20261202_202031_steps10000.csv'
+    'inside_6_hum_result_20261203_142217_steps10000.csv'
 )
 
 
@@ -84,7 +84,7 @@ def generate_launch_description():
     direct_autopilot_arg = DeclareLaunchArgument(
         'direct_autopilot',
         default_value='false',
-        description='ジョイスティックを使わずIOC+RLS出力で機体を直接操縦するか',
+        description='IOC+RLSで機体を直接操縦し、UnityのDummyJoystickを有効化するか💫',
     )
     forward_speed_arg = DeclareLaunchArgument(
         'forward_speed',
@@ -109,8 +109,8 @@ def generate_launch_description():
     )
     use_csv_initial_parameters_arg = DeclareLaunchArgument(
         'use_csv_initial_parameters',
-        default_value='false',
-        description='CSV末尾10サンプルの平均をRLS初期値に使用するか',
+        default_value='true',
+        description='CSV末尾10サンプルの平均をRLS初期値に使用するか💫',
     )
     initial_parameters_csv_arg = DeclareLaunchArgument(
         'initial_parameters_csv',
@@ -129,12 +129,12 @@ def generate_launch_description():
     use_moza_arg = DeclareLaunchArgument(
         'use_moza',
         default_value='true',
-        description='MOZAのJoystick入力ノードを起動するか',
+        description='MOZAのJoystick入力ノードを起動するか💫',
     )
     use_ffb_arg = DeclareLaunchArgument(
         'use_ffb',
         default_value='true',
-        description='MOZAのForce Feedbackノードを起動するか',
+        description='MOZAのForce Feedbackノードを起動するか💫',
     )
     override_constant_forward_speed_arg = DeclareLaunchArgument(
         'override_constant_forward_speed',
