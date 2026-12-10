@@ -109,7 +109,7 @@ def generate_launch_description():
     )
     use_csv_initial_parameters_arg = DeclareLaunchArgument(
         'use_csv_initial_parameters',
-        default_value='true',
+        default_value='false',
         description='CSV末尾10サンプルの平均をRLS初期値に使用するか💫',
     )
     initial_parameters_csv_arg = DeclareLaunchArgument(
