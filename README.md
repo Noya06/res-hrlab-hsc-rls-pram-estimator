@@ -237,8 +237,8 @@ FFB = J' * theta_ddot_d + C' * theta_dot_d + K' * theta_d
       + tau_c' * tanh(theta_dot_d / coulomb_vel_thresh) + d0'
 ```
 
-目標角を2次規範フィルタ（`ref_filter_hz`、`ref_filter_zeta`）で平滑化し、
-その角度・速度・加速度から同定した逆ダイナミクスFFを計算します。
+目標角はフィルタせず、受信時刻間の差分から角速度・角加速度を計算し、
+目標角と合わせて同定した逆ダイナミクスFFを計算します。
 実角度のフィードバックは行わないため、操作者が力を加えた場合は
 ジョイスティック本体のバネ・ダンパに従ってたわみます。
 `target_to_rad_scale=0.349`は正規化された`target_roll`の±1.0を
@@ -247,11 +247,10 @@ FFB = J' * theta_ddot_d + C' * theta_dot_d + K' * theta_d
 `tau_c_prime=829.35`、`d0_prime=18.43`です。
 
 `use_ffb:=false`の場合、このノードは起動しません。
-FFB出力には`force_filter_alpha`の一次ローパスと
-`max_force_level`の出力制限を適用します。
-ノード単体での既定値は`force_filter_alpha=0.15`、`max_force_level=20000`です。
-標準launch設定では状態変数フィルタを使用するため`force_filter_alpha=1.0`、
-最大出力を`30000`に設定しています。
+`force_filter_enabled`でFFB出力の一次ローパスを有効・無効に切り替えます。
+有効時の平滑化係数は`force_filter_alpha`（既定値`0.15`）で調整し、
+出力には`max_force_level`の制限を適用します。
+標準launch設定ではローパスを無効、`max_force_level=30000`にしています。
 これらはFFBの反力だけに作用し、Unityへ送るジョイスティック入力や
 ロボットの制御速度は変更しません。
 `disable_ffb_on_update:=false`（既定値）に設定することで、RLS更新中であってもFFBによるジョイスティックの物理駆動が維持されます（通常の手動運転実験でトリガー押下時にFFBを停止したい場合は`true`を指定します）。

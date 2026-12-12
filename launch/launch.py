@@ -305,15 +305,14 @@ def generate_launch_description():
         parameters=[{
             # 目標軌道に対する開ループ逆ダイナミクスFF
             'target_to_rad_scale': 0.349,  # target_roll ±1.0をスティック±20度に対応
-            'ref_filter_hz': 8.0,
-            'ref_filter_zeta': 0.9,
             'j_prime': 58.53,
             'c_prime': 2761.03,
             'k_prime': 54583.50,
             'tau_c_prime': 829.35,
             'coulomb_vel_thresh': 0.05,
             'd0_prime': 18.43,
-            'force_filter_alpha': 1.0,  # 1.0でフィルタなし
+            'force_filter_enabled': False,  # FFB出力のローパスを有効化
+            'force_filter_alpha': 0.15,
             'max_force_level': 30000,  # 最大出力レベル(0-32767)
             'disable_ffb_on_update': True,  # トリガー押下中はRLS更新を行い、FFBを停止
         }],

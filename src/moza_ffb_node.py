@@ -24,10 +24,6 @@ class JoystickFFBNode(Node):
 
         self.declare_parameter('target_to_rad_scale', 0.349)
         self.target_to_rad_scale = self.get_parameter('target_to_rad_scale').value
-        self.declare_parameter('ref_filter_hz', 8.0)
-        self.ref_filter_hz = self.get_parameter('ref_filter_hz').value
-        self.declare_parameter('ref_filter_zeta', 0.9)
-        self.ref_filter_zeta = self.get_parameter('ref_filter_zeta').value
 
         self.declare_parameter('j_prime', 58.53)
         self.j_prime = self.get_parameter('j_prime').value
@@ -43,9 +39,11 @@ class JoystickFFBNode(Node):
         self.d0_prime = self.get_parameter('d0_prime').value
 
         # 反力の急変を抑える一次ローパス係数と最大反力
+        self.declare_parameter('force_filter_enabled', False)
+        self.force_filter_enabled = self.get_parameter('force_filter_enabled').value
         self.declare_parameter('force_filter_alpha', 0.15)
         self.force_filter_alpha = self.get_parameter('force_filter_alpha').value
-        self.declare_parameter('max_force_level', 20000)
+        self.declare_parameter('max_force_level', 30000)
         self.max_force_level = self.get_parameter('max_force_level').value
         if not 0.0 < self.force_filter_alpha <= 1.0:
             raise ValueError('force_filter_alpha must be in (0, 1]')
@@ -53,8 +51,6 @@ class JoystickFFBNode(Node):
             raise ValueError('max_force_level must be in [1, 32767]')
         positive_parameters = {
             'target_to_rad_scale': self.target_to_rad_scale,
-            'ref_filter_hz': self.ref_filter_hz,
-            'ref_filter_zeta': self.ref_filter_zeta,
             'j_prime': self.j_prime,
             'c_prime': self.c_prime,
             'k_prime': self.k_prime,
@@ -68,10 +64,10 @@ class JoystickFFBNode(Node):
         if not math.isfinite(self.d0_prime):
             raise ValueError('d0_prime must be finite')
 
-        # 2次規範フィルタの目標角と速度
-        self.theta_d = 0.0
-        self.theta_dot_d = 0.0
-        self.prev_time = self.get_clock().now()
+        # 目標角の差分から速度・加速度を求めるための状態
+        self.prev_target_angle = None
+        self.prev_theta_dot = 0.0
+        self.prev_time = None
         self.filtered_level = 0.0
 
         # RLS更新中 (update_enabled=True) にFFBを停止するかどうかのフラグ
@@ -125,56 +121,15 @@ class JoystickFFBNode(Node):
 
     def update_enabled_callback(self, msg: Bool):
         self.update_enabled = msg.data
-        self.prev_time = self.get_clock().now()
         if self.disable_ffb_on_update and self.update_enabled:
             self.reset_filter_state()
             self.set_ffb_force(0)
 
     def reset_filter_state(self):
-        self.theta_d = 0.0
-        self.theta_dot_d = 0.0
+        self.prev_target_angle = None
+        self.prev_theta_dot = 0.0
+        self.prev_time = None
         self.filtered_level = 0.0
-
-    def update_reference_filter(self, target_angle: float, dt: float):
-        """Advance the second-order reference filter exactly for a held input."""
-        wn = 2.0 * math.pi * self.ref_filter_hz
-        zeta = self.ref_filter_zeta
-        y = self.theta_d - target_angle
-        velocity = self.theta_dot_d
-
-        if math.isclose(zeta, 1.0, rel_tol=1e-6):
-            decay = math.exp(-wn * dt)
-            transient_velocity = velocity + wn * y
-            self.theta_d = target_angle + decay * (y + transient_velocity * dt)
-            self.theta_dot_d = decay * (
-                transient_velocity - wn * (y + transient_velocity * dt)
-            )
-        elif zeta < 1.0:
-            damped_frequency = wn * math.sqrt(1.0 - zeta * zeta)
-            decay = math.exp(-zeta * wn * dt)
-            sine = math.sin(damped_frequency * dt)
-            cosine = math.cos(damped_frequency * dt)
-            sine_coefficient = (velocity + zeta * wn * y) / damped_frequency
-            self.theta_d = target_angle + decay * (
-                y * cosine + sine_coefficient * sine
-            )
-            self.theta_dot_d = decay * (
-                (velocity - zeta * wn * sine_coefficient) * cosine
-                - (zeta * wn * y + damped_frequency * sine_coefficient) * sine
-            )
-        else:
-            root = math.sqrt(zeta * zeta - 1.0)
-            root_one = -wn * (zeta - root)
-            root_two = -wn * (zeta + root)
-            coefficient_one = (velocity - root_two * y) / (root_one - root_two)
-            coefficient_two = (root_one * y - velocity) / (root_one - root_two)
-            decay_one = math.exp(root_one * dt)
-            decay_two = math.exp(root_two * dt)
-            self.theta_d = target_angle + coefficient_one * decay_one + coefficient_two * decay_two
-            self.theta_dot_d = (
-                root_one * coefficient_one * decay_one
-                + root_two * coefficient_two * decay_two
-            )
 
     def set_ffb_force(self, level: int):
         if self.device is None or self.effect_id is None:
@@ -225,38 +180,46 @@ class JoystickFFBNode(Node):
 
         # disable_ffb_on_updateがTrueかつupdate_enabledがTrueのときはFFBを動かさない
         if self.disable_ffb_on_update and self.update_enabled:
-            self.prev_time = current_time
             self.reset_filter_state()
             return
 
-        # 目標角をradへ換算し、2次フィルタで角度・速度・加速度を生成
-        dt = (current_time - self.prev_time).nanoseconds / 1e9
-        self.prev_time = current_time
-        if dt <= 0.0:
-            return
-
+        # 目標角の差分から角速度・角加速度を直接計算
         target_angle = target_roll * self.target_to_rad_scale
-        self.update_reference_filter(target_angle, dt)
+        if self.prev_time is None or self.prev_target_angle is None:
+            theta_dot_d = 0.0
+            theta_ddot_d = 0.0
+        else:
+            dt = (current_time - self.prev_time).nanoseconds / 1e9
+            if dt <= 0.0:
+                return
+            theta_dot_d = (target_angle - self.prev_target_angle) / dt
+            theta_ddot_d = (theta_dot_d - self.prev_theta_dot) / dt
 
-        wn = 2.0 * math.pi * self.ref_filter_hz
-        theta_ddot_d = (
-            wn * wn * (target_angle - self.theta_d)
-            - 2.0 * self.ref_filter_zeta * wn * self.theta_dot_d
-        )
+        self.prev_target_angle = target_angle
+        self.prev_theta_dot = theta_dot_d
+        self.prev_time = current_time
         coulomb_term = self.tau_c_prime * math.tanh(
-            self.theta_dot_d / self.coulomb_vel_thresh
+            theta_dot_d / self.coulomb_vel_thresh
         )
         raw_level = int(round(
             self.j_prime * theta_ddot_d
-            + self.c_prime * self.theta_dot_d
-            + self.k_prime * self.theta_d
+            + self.c_prime * theta_dot_d
+            + self.k_prime * target_angle
             + coulomb_term
             + self.d0_prime
         ))
         
-        # 反力を平滑化し、最大反力を制限する。これはFFBだけに適用される。
-        self.filtered_level += self.force_filter_alpha * (raw_level - self.filtered_level)
-        level = int(max(min(self.filtered_level, self.max_force_level), -self.max_force_level))
+        # 任意でFFB出力を一次ローパス平滑化
+        if self.force_filter_enabled:
+            self.filtered_level += self.force_filter_alpha * (
+                raw_level - self.filtered_level
+            )
+            output_level = self.filtered_level
+        else:
+            self.filtered_level = float(raw_level)
+            output_level = raw_level
+
+        level = int(max(min(output_level, self.max_force_level), -self.max_force_level))
 
         self.set_ffb_force(level)
 
