@@ -232,12 +232,26 @@ data[1] = potB
 `/joystick/target_roll`を購読し、MOZAのフォースフィードバックを制御します。
 
 ```text
-FFB = p_gain * target_roll + d_gain * target_roll_difference
+theta_cmd = target_roll * target_to_rad_scale
+FFB = J' * theta_ddot_d + C' * theta_dot_d + K' * theta_d
+      + tau_c' * tanh(theta_dot_d / coulomb_vel_thresh) + d0'
 ```
 
+目標角を2次規範フィルタ（`ref_filter_hz`、`ref_filter_zeta`）で平滑化し、
+その角度・速度・加速度から同定した逆ダイナミクスFFを計算します。
+実角度のフィードバックは行わないため、操作者が力を加えた場合は
+ジョイスティック本体のバネ・ダンパに従ってたわみます。
+`target_to_rad_scale=0.349`は正規化された`target_roll`の±1.0を
+物理スティックの±20°に換算します。既定の同定値は
+`j_prime=58.53`、`c_prime=2761.03`、`k_prime=54583.50`、
+`tau_c_prime=829.35`、`d0_prime=18.43`です。
+
 `use_ffb:=false`の場合、このノードは起動しません。
-FFB出力には一次ローパスを適用し、急な反力変化を抑えています。
-既定値は`force_filter_alpha=0.15`、`max_force_level=20000`です。
+FFB出力には`force_filter_alpha`の一次ローパスと
+`max_force_level`の出力制限を適用します。
+ノード単体での既定値は`force_filter_alpha=0.15`、`max_force_level=20000`です。
+標準launch設定では状態変数フィルタを使用するため`force_filter_alpha=1.0`、
+最大出力を`30000`に設定しています。
 これらはFFBの反力だけに作用し、Unityへ送るジョイスティック入力や
 ロボットの制御速度は変更しません。
 `disable_ffb_on_update:=false`（既定値）に設定することで、RLS更新中であってもFFBによるジョイスティックの物理駆動が維持されます（通常の手動運転実験でトリガー押下時にFFBを停止したい場合は`true`を指定します）。
