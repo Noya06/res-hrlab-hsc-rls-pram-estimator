@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
 """
-MOZA FFB対応ジョイスティック（左右軸 / ロール軸）システム同定・検証プログラム
+MOZA FFB対応ジョイスティック（左右軸 / ロール軸）システム同定・交差検証プログラム
 
-記録された CSV (t, u, theta) から最小二乗法で以下のモデルの正規化パラメータ
-[J', C', K', tau_c', d_0'] を推定し、決定係数 R^2 と比較グラフを出力する。
+推定用 CSV (train) から最小二乗法で以下のモデルの正規化パラメータ
+[J', C', K', tau_c', d_0'] を推定し、検証用 CSV (val) に対して
+  1. 順動力学検証: 検証データの入力 u(t) を時間積分して求めた予測角度 theta_hat(t) と実測角度 theta(t) の比較
+  2. 逆動力学検証: 検証データの運動状態から逆算した予測入力 u_hat(t) と実測入力 u(t) の比較
+を行い、交差検証の決定係数 R^2・RMSE および角度比較グラフ（16:9）を出力する。
+
+--csv / --val-csv をともに省略した場合は、データディレクトリ内の
+「一つ前のCSV」で推定し、「最新のCSV」で交差検証を行う。
 
     J' * theta_ddot + C' * theta_dot + K' * theta + tau_c' * sgn(theta_dot) + d_0' = u(t)
 """
 
 import argparse
 import csv
+import math
 import os
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -23,6 +31,7 @@ import numpy as np
 # デフォルト設定
 # ==============================================================================
 THETA_LIMIT = 0.32  # [rad] 有効データ抽出のしきい値 (abs(theta) < THETA_LIMIT)
+VEL_EPS = 1e-3      # [rad/s] 順動力学シミュレーション時のクーロン摩擦平滑化幅
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "moza_sysid"
 
 
@@ -72,9 +81,7 @@ def preprocess_angle(t: np.ndarray, theta: np.ndarray) -> np.ndarray:
 
 
 def compute_derivatives(t: np.ndarray, theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """
-    前処理済み角度 theta から数値微分のみで角速度・角加速度を計算する。
-    """
+    """前処理済み角度 theta から数値微分のみで角速度・角加速度を計算する。"""
     theta_proc = preprocess_angle(t, theta)
     theta_dot = np.gradient(theta_proc, t)
     theta_ddot = np.gradient(theta_dot, t)
@@ -89,9 +96,7 @@ def extract_valid_samples(
     theta_ddot: np.ndarray,
     theta_limit: float,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """
-    abs(theta) < theta_limit および有限値条件を満たす有効範囲のデータのみを抽出する。
-    """
+    """abs(theta) < theta_limit および有限値条件を満たす有効範囲のデータのみを抽出する。"""
     mask = (
         (np.abs(theta) < theta_limit)
         & np.isfinite(t)
@@ -107,16 +112,13 @@ def extract_valid_samples(
     return t[mask], u[mask], theta[mask], theta_dot[mask], theta_ddot[mask]
 
 
-def estimate_parameters_ols(
-    u: np.ndarray,
+def build_regressor_matrix(
     theta: np.ndarray,
     theta_dot: np.ndarray,
     theta_ddot: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """
-    最小二乗法により [J', C', K', tau_c', d_0'] を推定し、予測値 u_hat・R^2・RMSE を返す。
-    """
-    phi = np.column_stack(
+) -> np.ndarray:
+    """運動方程式の回帰行列 Phi = [theta_ddot, theta_dot, theta, sgn(theta_dot), 1] を構築する。"""
+    return np.column_stack(
         [
             theta_ddot,
             theta_dot,
@@ -125,52 +127,181 @@ def estimate_parameters_ols(
             np.ones_like(theta),
         ]
     )
-    params, _, _, _ = np.linalg.lstsq(phi, u, rcond=None)
-    u_hat = phi @ params
 
-    ss_res = float(np.sum((u - u_hat) ** 2))
-    ss_tot = float(np.sum((u - np.mean(u)) ** 2))
+
+def compute_fit_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> tuple[float, float]:
+    """実測値 y_true と予測値 y_pred から決定係数 R^2 と RMSE を計算する。"""
+    if not np.all(np.isfinite(y_pred)):
+        return float("nan"), float("nan")
+    ss_res = float(np.sum((y_true - y_pred) ** 2))
+    ss_tot = float(np.sum((y_true - np.mean(y_true)) ** 2))
     r2 = 1.0 - (ss_res / ss_tot) if ss_tot > 0.0 else float("nan")
-    rmse = float(np.sqrt(np.mean((u - u_hat) ** 2)))
-    return params, u_hat, r2, rmse
+    rmse = float(np.sqrt(np.mean((y_true - y_pred) ** 2)))
+    return r2, rmse
+
+
+def estimate_parameters_ols(
+    u: np.ndarray,
+    theta: np.ndarray,
+    theta_dot: np.ndarray,
+    theta_ddot: np.ndarray,
+) -> np.ndarray:
+    """最小二乗法により [J', C', K', tau_c', d_0'] を推定して返す。"""
+    phi = build_regressor_matrix(theta, theta_dot, theta_ddot)
+    params, _, _, _ = np.linalg.lstsq(phi, u, rcond=None)
+    return params
+
+
+def simulate_forward_dynamics(
+    t: np.ndarray,
+    u: np.ndarray,
+    theta0: float,
+    theta_dot0: float,
+    params: np.ndarray,
+    vel_eps: float = VEL_EPS,
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    推定パラメータ [J', C', K', tau_c', d_0'] と実測入力 u(t) から、
+    4次ルンゲ・クッタ法（RK4）で順動力学シミュレーションを行い、
+    予測角度 theta_hat(t) と予測角速度 theta_dot_hat(t) を算出する。
+    """
+    j_p, c_p, k_p, tau_c_p, d0_p = (float(x) for x in params)
+    if abs(j_p) < 1e-12:
+        raise ValueError(f"推定された慣性パラメータ J'={j_p} がゼロに近すぎるため積分できません。")
+
+    n = len(t)
+    theta_hat = np.empty(n, dtype=float)
+    theta_dot_hat = np.empty(n, dtype=float)
+
+    th = float(theta0)
+    th_dot = float(theta_dot0)
+    theta_hat[0] = th
+    theta_dot_hat[0] = th_dot
+
+    def accel(angle: float, omega: float, u_val: float) -> float:
+        if vel_eps > 0.0:
+            friction = tau_c_p * math.tanh(omega / vel_eps)
+        else:
+            friction = tau_c_p * (1.0 if omega > 0.0 else (-1.0 if omega < 0.0 else 0.0))
+        return (u_val - c_p * omega - k_p * angle - friction - d0_p) / j_p
+
+    for i in range(n - 1):
+        dt = float(t[i + 1] - t[i])
+        if dt <= 0.0:
+            theta_hat[i + 1] = th
+            theta_dot_hat[i + 1] = th_dot
+            continue
+
+        u0 = float(u[i])
+        u1 = float(u[i + 1])
+        u_mid = 0.5 * (u0 + u1)
+
+        k1_th = th_dot
+        k1_om = accel(th, th_dot, u0)
+
+        k2_th = th_dot + 0.5 * dt * k1_om
+        k2_om = accel(th + 0.5 * dt * k1_th, k2_th, u_mid)
+
+        k3_th = th_dot + 0.5 * dt * k2_om
+        k3_om = accel(th + 0.5 * dt * k2_th, k3_th, u_mid)
+
+        k4_th = th_dot + dt * k3_om
+        k4_om = accel(th + dt * k3_th, k4_th, u1)
+
+        th += (dt / 6.0) * (k1_th + 2.0 * k2_th + 2.0 * k3_th + k4_th)
+        th_dot += (dt / 6.0) * (k1_om + 2.0 * k2_om + 2.0 * k3_om + k4_om)
+
+        theta_hat[i + 1] = th
+        theta_dot_hat[i + 1] = th_dot
+
+    return theta_hat, theta_dot_hat
+
+
+def evaluate_on_dataset(
+    csv_path: Path,
+    params: np.ndarray,
+    theta_limit: float,
+    vel_eps: float,
+) -> dict[str, np.ndarray | float | int]:
+    """指定されたCSVデータセットに対して推定パラメータを適用し、順・逆動力学の予測と評価指標を計算する。"""
+    t, u, theta = load_csv_data(csv_path)
+    theta_dot, theta_ddot = compute_derivatives(t, theta)
+    t_v, u_v, theta_v, theta_dot_v, theta_ddot_v = extract_valid_samples(
+        t, u, theta, theta_dot, theta_ddot, theta_limit
+    )
+
+    # 逆動力学予測
+    phi_v = build_regressor_matrix(theta_v, theta_dot_v, theta_ddot_v)
+    u_hat = phi_v @ params
+    r2_u, rmse_u = compute_fit_metrics(u_v, u_hat)
+
+    # 順動力学シミュレーション予測
+    theta_hat, _ = simulate_forward_dynamics(
+        t=t_v,
+        u=u_v,
+        theta0=float(theta_v[0]),
+        theta_dot0=float(theta_dot_v[0]),
+        params=params,
+        vel_eps=vel_eps,
+    )
+    r2_theta, rmse_theta = compute_fit_metrics(theta_v, theta_hat)
+
+    return {
+        "total_samples": len(u),
+        "used_samples": len(u_v),
+        "t": t_v,
+        "u": u_v,
+        "u_hat": u_hat,
+        "theta": theta_v,
+        "theta_hat": theta_hat,
+        "r2_u": r2_u,
+        "rmse_u": rmse_u,
+        "r2_theta": r2_theta,
+        "rmse_theta": rmse_theta,
+    }
 
 
 def plot_comparison(
-    t: np.ndarray,
-    u: np.ndarray,
-    u_hat: np.ndarray,
-    theta: np.ndarray,
+    eval_res: dict[str, np.ndarray | float | int],
     params: np.ndarray,
-    r2: float,
+    train_name: str,
+    val_name: str,
+    is_cross_val: bool,
     output_plot: Path,
     show_plot: bool,
 ) -> None:
-    """実測入力 u(t) と予測値 u_hat(t) の比較グラフを描画・保存する。"""
+    """検証データに対する実測角度 vs 予測角度の比較グラフ（16:9）を描画・保存する。"""
+    t = np.asarray(eval_res["t"])
+    theta = np.asarray(eval_res["theta"])
+    theta_hat = np.asarray(eval_res["theta_hat"])
+    r2_theta = float(eval_res["r2_theta"])
+
     j_p, c_p, k_p, tau_c_p, d0_p = params
-    fig, axes = plt.subplots(3, 1, figsize=(11, 8.5), sharex=True)
+    fig, ax = plt.subplots(figsize=(16, 9))
 
-    axes[0].plot(t, u, label=r"Measured $u(t)$", linewidth=1.3, alpha=0.85)
-    axes[0].plot(t, u_hat, label=r"Predicted $\hat{u}(t)$", linewidth=1.2, linestyle="--")
-    axes[0].set_ylabel("Torque Command u")
-    axes[0].set_title(
-        f"MOZA Roll Axis Identification (R^2 = {r2:.4f}, "
-        f"J'={j_p:.2f}, C'={c_p:.2f}, K'={k_p:.2f}, tau_c'={tau_c_p:.2f}, d0'={d0_p:.2f})"
+    mode_label = (
+        f"Cross-Validation (Train: {train_name} -> Val: {val_name})"
+        if is_cross_val
+        else f"Self-Validation ({val_name})"
     )
-    axes[0].grid(True, alpha=0.3)
-    axes[0].legend(loc="upper right")
 
-    residual = u - u_hat
-    axes[1].plot(t, residual, color="tab:red", linewidth=1.0, label=r"Residual $u(t) - \hat{u}(t)$")
-    axes[1].axhline(0.0, color="black", linewidth=0.8, alpha=0.5)
-    axes[1].set_ylabel("Residual")
-    axes[1].grid(True, alpha=0.3)
-    axes[1].legend(loc="upper right")
-
-    axes[2].plot(t, theta, color="tab:green", linewidth=1.2, label=r"Measured $\theta(t)$ [rad]")
-    axes[2].set_xlabel("Time t [s]")
-    axes[2].set_ylabel("Angle theta [rad]")
-    axes[2].grid(True, alpha=0.3)
-    axes[2].legend(loc="upper right")
+    ax.plot(t, theta, color="tab:green", label=r"Measured $\theta(t)$", linewidth=1.6, alpha=0.85)
+    ax.plot(
+        t,
+        theta_hat,
+        color="tab:orange",
+        label=rf"Simulated $\hat{{\theta}}(t)$ ($R^2_\theta={r2_theta:.4f}$)",
+        linewidth=1.5,
+        linestyle="--",
+    )
+    ax.set_xlabel("Time t [s]")
+    ax.set_ylabel("Angle theta [rad]")
+    ax.set_title(
+        f"MOZA Roll Axis {mode_label}\n"
+        f"J'={j_p:.2f}, C'={c_p:.2f}, K'={k_p:.2f}, tau_c'={tau_c_p:.2f}, d0'={d0_p:.2f}"
+    )
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="upper right")
 
     fig.tight_layout()
     output_plot.parent.mkdir(parents=True, exist_ok=True)
@@ -182,31 +313,76 @@ def plot_comparison(
     plt.close(fig)
 
 
-def resolve_input_csv(csv_arg: str) -> Path:
-    if csv_arg:
-        path = Path(csv_arg)
-        if not path.exists():
-            raise FileNotFoundError(f"指定されたCSVが存在しません: {path}")
-        return path
-
+def resolve_csv_paths(csv_arg: str, val_csv_arg: str) -> tuple[Path, Path]:
+    """
+    推定用CSV (train_csv) と検証用CSV (val_csv) のパスを解決する。
+    両方未指定の場合は、一つ前のCSVを推定用、最新のCSVを検証用とする。
+    """
     candidates = sorted(DEFAULT_DATA_DIR.glob("moza_sysid_*.csv"))
-    if not candidates:
-        raise FileNotFoundError(
-            f"{DEFAULT_DATA_DIR} に CSV が見つかりません。--csv でファイルを指定してください。"
-        )
-    return candidates[-1]
+
+    if csv_arg and val_csv_arg:
+        train_path = Path(csv_arg)
+        val_path = Path(val_csv_arg)
+    elif csv_arg and not val_csv_arg:
+        train_path = Path(csv_arg)
+        val_path = train_path
+    elif not csv_arg and val_csv_arg:
+        val_path = Path(val_csv_arg)
+        other_candidates = [p for p in candidates if p.resolve() != val_path.resolve()]
+        if not other_candidates:
+            raise FileNotFoundError(
+                f"{DEFAULT_DATA_DIR} に検証用とは別の推定用CSVが見つかりません。--csv も指定してください。"
+            )
+        train_path = other_candidates[-1]
+    else:
+        if not candidates:
+            raise FileNotFoundError(
+                f"{DEFAULT_DATA_DIR} に CSV が見つかりません。--csv と --val-csv でファイルを指定してください。"
+            )
+        if len(candidates) >= 2:
+            train_path = candidates[-2]  # 一つ前のファイルで推定
+            val_path = candidates[-1]    # 最新のファイルで検証
+        else:
+            print(
+                "WARNING: CSVファイルが1つしか見つからないため、同一ファイルで推定と検証を行います。",
+                file=sys.stderr,
+            )
+            train_path = candidates[-1]
+            val_path = candidates[-1]
+
+    if not train_path.exists():
+        raise FileNotFoundError(f"推定用CSVが存在しません: {train_path}")
+    if not val_path.exists():
+        raise FileNotFoundError(f"検証用CSVが存在しません: {val_path}")
+
+    return train_path, val_path
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="MOZA FFB ジョイスティック左右軸パラメータ推定・検証プログラム"
+        description="MOZA FFB ジョイスティック左右軸パラメータ推定・交差検証プログラム"
     )
-    parser.add_argument("--csv", default="", help="入力CSVパス（未指定時は最新の計測CSVを使用）")
+    parser.add_argument(
+        "--csv",
+        default="",
+        help="推定（学習）用CSVパス（--val-csv と共に未指定時は「一つ前のCSV」を使用）",
+    )
+    parser.add_argument(
+        "--val-csv",
+        default="",
+        help="交差検証用CSVパス（--csv と共に未指定時は「最新のCSV」を使用）",
+    )
     parser.add_argument(
         "--theta-limit",
         type=float,
         default=THETA_LIMIT,
         help="有効データ抽出しきい値 abs(theta) < THETA_LIMIT [rad]",
+    )
+    parser.add_argument(
+        "--vel-eps",
+        type=float,
+        default=VEL_EPS,
+        help="順動力学シミュレーション時のクーロン摩擦平滑化幅 [rad/s]",
     )
     parser.add_argument("--output-plot", default="", help="比較グラフPNGの保存先")
     parser.add_argument("--no-show", action="store_true", help="GUIウィンドウ表示を行わない")
@@ -215,46 +391,70 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     args = build_parser().parse_args()
-    csv_path = resolve_input_csv(args.csv)
+    train_csv, val_csv = resolve_csv_paths(args.csv, args.val_csv)
+    is_cross_val = train_csv.resolve() != val_csv.resolve()
 
-    t, u, theta = load_csv_data(csv_path)
-    theta_dot, theta_ddot = compute_derivatives(t, theta)
-    t_v, u_v, theta_v, theta_dot_v, theta_ddot_v = extract_valid_samples(
-        t, u, theta, theta_dot, theta_ddot, args.theta_limit
+    # 1. 推定用CSV（一つ前のファイル）からパラメータを推定
+    t_tr, u_tr, theta_tr = load_csv_data(train_csv)
+    theta_dot_tr, theta_ddot_tr = compute_derivatives(t_tr, theta_tr)
+    _, u_tr_v, theta_tr_v, theta_dot_tr_v, theta_ddot_tr_v = extract_valid_samples(
+        t_tr, u_tr, theta_tr, theta_dot_tr, theta_ddot_tr, args.theta_limit
     )
-
-    params, u_hat, r2, rmse = estimate_parameters_ols(
-        u_v, theta_v, theta_dot_v, theta_ddot_v
+    params = estimate_parameters_ols(
+        u_tr_v, theta_tr_v, theta_dot_tr_v, theta_ddot_tr_v
     )
     j_p, c_p, k_p, tau_c_p, d0_p = params
 
-    print("=" * 60)
-    print(f"Input CSV        : {csv_path}")
-    print(f"Samples used     : {len(u_v)} / {len(u)} (abs(theta) < {args.theta_limit} rad)")
-    print("-" * 60)
-    print(f"J'     (Inertia) : {j_p:.6f}")
-    print(f"C'     (Damping) : {c_p:.6f}")
-    print(f"K'     (Spring)  : {k_p:.6f}")
-    print(f"tau_c' (Coulomb) : {tau_c_p:.6f}")
-    print(f"d_0'   (Offset)  : {d0_p:.6f}")
-    print("-" * 60)
-    print(f"R^2              : {r2:.6f}")
-    print(f"RMSE             : {rmse:.4f}")
-    print("=" * 60)
+    # 2. 学習データおよび検証データ（最新ファイル）での評価
+    train_res = evaluate_on_dataset(train_csv, params, args.theta_limit, args.vel_eps)
+    val_res = (
+        evaluate_on_dataset(val_csv, params, args.theta_limit, args.vel_eps)
+        if is_cross_val
+        else train_res
+    )
 
+    print("=" * 68)
+    print(f"Train CSV (Est.)   : {train_csv}")
+    print(f"  Samples used     : {train_res['used_samples']} / {train_res['total_samples']}")
+    print(f"Val CSV   (Eval.)  : {val_csv}")
+    print(f"  Samples used     : {val_res['used_samples']} / {val_res['total_samples']}")
+    print("-" * 68)
+    print(f"J'     (Inertia)   : {j_p:.6f}")
+    print(f"C'     (Damping)   : {c_p:.6f}")
+    print(f"K'     (Spring)    : {k_p:.6f}")
+    print(f"tau_c' (Coulomb)   : {tau_c_p:.6f}")
+    print(f"d_0'   (Offset)    : {d0_p:.6f}")
+    print("-" * 68)
+    val_rmse_th = float(val_res["rmse_theta"])
+    print(f"[Validation Set: {'Cross-Validation' if is_cross_val else 'Same as Train'}]")
+    print(f"  R^2 (theta)      : {float(val_res['r2_theta']):.6f}")
+    print(f"  RMSE (theta)     : {val_rmse_th:.6f} rad ({math.degrees(val_rmse_th):.3f} deg)")
+    print(f"  R^2 (u)          : {float(val_res['r2_u']):.6f}")
+    print(f"  RMSE (u)         : {float(val_res['rmse_u']):.4f}")
+
+    if is_cross_val:
+        tr_rmse_th = float(train_res["rmse_theta"])
+        print("-" * 68)
+        print("[Training Set: Fit Reference]")
+        print(f"  R^2 (theta)      : {float(train_res['r2_theta']):.6f}")
+        print(f"  RMSE (theta)     : {tr_rmse_th:.6f} rad ({math.degrees(tr_rmse_th):.3f} deg)")
+        print(f"  R^2 (u)          : {float(train_res['r2_u']):.6f}")
+        print(f"  RMSE (u)         : {float(train_res['rmse_u']):.4f}")
+    print("=" * 68)
+
+    suffix = "_cv_fit.png" if is_cross_val else "_fit.png"
     output_plot = (
         Path(args.output_plot)
         if args.output_plot
-        else csv_path.with_name(f"{csv_path.stem}_fit.png")
+        else val_csv.with_name(f"{val_csv.stem}{suffix}")
     )
     has_display = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     plot_comparison(
-        t=t_v,
-        u=u_v,
-        u_hat=u_hat,
-        theta=theta_v,
+        eval_res=val_res,
         params=params,
-        r2=r2,
+        train_name=train_csv.name,
+        val_name=val_csv.name,
+        is_cross_val=is_cross_val,
         output_plot=output_plot,
         show_plot=(has_display and not args.no_show),
     )
