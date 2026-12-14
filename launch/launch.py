@@ -136,6 +136,11 @@ def generate_launch_description():
         default_value='true',
         description='MOZAのForce Feedbackノードを起動するか💫',
     )
+    inverse_dynamics_enabled_arg = DeclareLaunchArgument(
+        'inverse_dynamics_enabled',
+        default_value='true',
+        description='MOZA FFBの逆ダイナミクス補正を有効にするか',
+    )
     override_constant_forward_speed_arg = DeclareLaunchArgument(
         'override_constant_forward_speed',
         default_value='true',
@@ -311,6 +316,9 @@ def generate_launch_description():
             'tau_c_prime': 829.35,
             'coulomb_vel_thresh': 0.05,
             'd0_prime': 18.43,
+            'inverse_dynamics_enabled': LaunchConfiguration(
+                'inverse_dynamics_enabled'
+            ),
             'force_filter_enabled': True,  # FFB出力のローパスを有効化
             'force_filter_alpha': 0.15,
             'max_force_level': 30000,  # 最大出力レベル(0-32767)
@@ -399,6 +407,7 @@ def generate_launch_description():
         # MOZAデバイス設定
         use_moza_arg,
         use_ffb_arg,
+        inverse_dynamics_enabled_arg,
         override_constant_forward_speed_arg,
 
         # CSV処理・再生設定

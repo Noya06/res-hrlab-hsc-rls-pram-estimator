@@ -142,6 +142,7 @@ ros2 launch res-hr-simulate-hsc-ros2-unity launch_csv_replay.py \
 | `use_path_tracking` | 経路追従の有効/無効 | `true` |
 | `use_moza` | MOZA入力の有効/無効 | `false` |
 | `use_ffb` | MOZAフォースフィードバックの有効/無効 | `false` |
+| `inverse_dynamics_enabled` | MOZA FFBの逆ダイナミクス補正の有効/無効 | `true` |
 | `override_constant_forward_speed` | MOZAの前後入力を無視して固定速度で走行するか | `true` |
 | `max_deviation_B` | ジョイスティック左右軸の中心から端までの値 | `512.0` |
 | `max_roll_rad` | ジョイスティック左右端での最大旋回入力 | `1.0` |
@@ -247,6 +248,15 @@ FFB = J' * theta_ddot_d + C' * theta_dot_d + K' * theta_d
 `tau_c_prime=829.35`、`d0_prime=18.43`です。
 
 `use_ffb:=false`の場合、このノードは起動しません。
+`inverse_dynamics_enabled:=false`の場合、慣性・速度・摩擦・バイアスの各項を使わず、
+固定ゲイン`20000`を`target_angle`にかけた値をMOZAへ出力します。例えば:
+
+```bash
+ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
+  use_ffb:=true \
+  inverse_dynamics_enabled:=false
+```
+
 `force_filter_enabled`でFFB出力の一次ローパスを有効・無効に切り替えます。
 有効時の平滑化係数は`force_filter_alpha`（既定値`0.15`）で調整し、
 出力には`max_force_level`の制限を適用します。

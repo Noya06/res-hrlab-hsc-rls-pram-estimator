@@ -12,7 +12,7 @@ class JoystickFFBNode(Node):
     def __init__(self):
         super().__init__('joystick_ffb_node')
 
-        self.declare_parameter('device_path', '/dev/input/event4')
+        self.declare_parameter('device_path', '/dev/input/event5')
         device_path = self.get_parameter('device_path').value
 
         self.device = None
@@ -37,6 +37,10 @@ class JoystickFFBNode(Node):
         self.coulomb_vel_thresh = self.get_parameter('coulomb_vel_thresh').value
         self.declare_parameter('d0_prime', 18.43)
         self.d0_prime = self.get_parameter('d0_prime').value
+        self.declare_parameter('inverse_dynamics_enabled', True)
+        self.inverse_dynamics_enabled = self.get_parameter(
+            'inverse_dynamics_enabled'
+        ).value
 
         # 反力の急変を抑える一次ローパス係数と最大反力
         self.declare_parameter('force_filter_enabled', False)
@@ -183,31 +187,38 @@ class JoystickFFBNode(Node):
             self.reset_filter_state()
             return
 
-        # 目標角の差分から角速度・角加速度を直接計算
         target_angle = target_roll * self.target_to_rad_scale
-        if self.prev_time is None or self.prev_target_angle is None:
-            theta_dot_d = 0.0
-            theta_ddot_d = 0.0
-        else:
-            dt = (current_time - self.prev_time).nanoseconds / 1e9
-            if dt <= 0.0:
-                return
-            theta_dot_d = (target_angle - self.prev_target_angle) / dt
-            theta_ddot_d = (theta_dot_d - self.prev_theta_dot) / dt
+        if self.inverse_dynamics_enabled:
+            # 目標角の差分から角速度・角加速度を直接計算
+            if self.prev_time is None or self.prev_target_angle is None:
+                theta_dot_d = 0.0
+                theta_ddot_d = 0.0
+            else:
+                dt = (current_time - self.prev_time).nanoseconds / 1e9
+                if dt <= 0.0:
+                    return
+                theta_dot_d = (target_angle - self.prev_target_angle) / dt
+                theta_ddot_d = (theta_dot_d - self.prev_theta_dot) / dt
 
-        self.prev_target_angle = target_angle
-        self.prev_theta_dot = theta_dot_d
-        self.prev_time = current_time
-        coulomb_term = self.tau_c_prime * math.tanh(
-            theta_dot_d / self.coulomb_vel_thresh
-        )
-        raw_level = int(round(
-            self.j_prime * theta_ddot_d
-            + self.c_prime * theta_dot_d
-            + self.k_prime * target_angle
-            + coulomb_term
-            + self.d0_prime
-        ))
+            self.prev_target_angle = target_angle
+            self.prev_theta_dot = theta_dot_d
+            self.prev_time = current_time
+            coulomb_term = self.tau_c_prime * math.tanh(
+                theta_dot_d / self.coulomb_vel_thresh
+            )
+            raw_level = int(round(
+                self.j_prime * theta_ddot_d
+                + self.c_prime * theta_dot_d
+                + self.k_prime * target_angle
+                + coulomb_term
+                + self.d0_prime
+            ))
+        else:
+            # 補正OFFでは位置ゲインだけを適用し、速度・加速度項は使わない。
+            self.prev_target_angle = None
+            self.prev_theta_dot = 0.0
+            self.prev_time = None
+            raw_level = int(round(20000 * target_angle))
         
         # 任意でFFB出力を一次ローパス平滑化
         if self.force_filter_enabled:
