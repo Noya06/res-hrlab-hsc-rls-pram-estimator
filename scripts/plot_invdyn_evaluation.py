@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 # 相対パスは workspace/data からの相対（例: 'datafiles/result_20261213_202805_steps10000.csv'）
 # None にすると最新の result_*.csv を自動選択します
 # ---------------------------------------------------------
-TARGET_CSV = 'datafiles/result_20261214_110637_steps10000.csv'
+TARGET_CSV = 'datafiles/follow_補正_result_20261214_110637_steps10000.csv'
 
 PLOT_PATTERNS = 'all'
 ALL_PATTERNS = ('timeseries', 'zoom', 'overview')

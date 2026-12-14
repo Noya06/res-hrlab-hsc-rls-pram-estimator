@@ -42,6 +42,15 @@ class JoystickFFBNode(Node):
             'inverse_dynamics_enabled'
         ).value
 
+        self.declare_parameter('p_gain', 20000.0)
+        self.p_gain = self.get_parameter('p_gain').value
+        self.declare_parameter('d_gain', 0.0)
+        self.d_gain = self.get_parameter('d_gain').value
+        self.declare_parameter('fallback_max_force_level', 20000)
+        self.fallback_max_force_level = self.get_parameter(
+            'fallback_max_force_level'
+        ).value
+
         # 反力の急変を抑える一次ローパス係数と最大反力
         self.declare_parameter('force_filter_enabled', False)
         self.force_filter_enabled = self.get_parameter('force_filter_enabled').value
@@ -53,6 +62,10 @@ class JoystickFFBNode(Node):
             raise ValueError('force_filter_alpha must be in (0, 1]')
         if not 0 < self.max_force_level <= 32767:
             raise ValueError('max_force_level must be in [1, 32767]')
+        if not 0 < self.fallback_max_force_level <= 32767:
+            raise ValueError('fallback_max_force_level must be in [1, 32767]')
+        if not math.isfinite(self.p_gain) or not math.isfinite(self.d_gain):
+            raise ValueError('p_gain and d_gain must be finite')
         positive_parameters = {
             'target_to_rad_scale': self.target_to_rad_scale,
             'j_prime': self.j_prime,
@@ -72,6 +85,8 @@ class JoystickFFBNode(Node):
         self.prev_target_angle = None
         self.prev_theta_dot = 0.0
         self.prev_time = None
+        self.prev_target_roll = 0.0
+        self.prev_roll_time = self.get_clock().now()
         self.filtered_level = 0.0
 
         # RLS更新中 (update_enabled=True) にFFBを停止するかどうかのフラグ
@@ -184,10 +199,17 @@ class JoystickFFBNode(Node):
 
         # disable_ffb_on_updateがTrueかつupdate_enabledがTrueのときはFFBを動かさない
         if self.disable_ffb_on_update and self.update_enabled:
-            self.reset_filter_state()
+            if self.inverse_dynamics_enabled:
+                self.reset_filter_state()
+            else:
+                self.prev_target_roll = target_roll
+                self.prev_roll_time = current_time
+                self.filtered_level = 0.0
             return
 
         target_angle = target_roll * self.target_to_rad_scale
+        apply_force_filter = self.force_filter_enabled
+        max_force_level = self.max_force_level
         if self.inverse_dynamics_enabled:
             # 目標角の差分から角速度・角加速度を直接計算
             if self.prev_time is None or self.prev_target_angle is None:
@@ -214,14 +236,27 @@ class JoystickFFBNode(Node):
                 + self.d0_prime
             ))
         else:
-            # 補正OFFでは位置ゲインだけを適用し、速度・加速度項は使わない。
+            dt = (current_time - self.prev_roll_time).nanoseconds / 1e9
+            derivative = 0.0
+            if dt > 0.001:
+                derivative = (target_roll - self.prev_target_roll) / dt
+
+            self.prev_target_roll = target_roll
+            self.prev_roll_time = current_time
             self.prev_target_angle = None
             self.prev_theta_dot = 0.0
             self.prev_time = None
-            raw_level = int(round(20000 * target_angle))
+            raw_level = int(
+                (target_roll * self.p_gain) + (derivative * self.d_gain)
+            )
+            apply_force_filter = True
+            max_force_level = min(
+                self.max_force_level,
+                self.fallback_max_force_level,
+            )
         
         # 任意でFFB出力を一次ローパス平滑化
-        if self.force_filter_enabled:
+        if apply_force_filter:
             self.filtered_level += self.force_filter_alpha * (
                 raw_level - self.filtered_level
             )
@@ -230,7 +265,7 @@ class JoystickFFBNode(Node):
             self.filtered_level = float(raw_level)
             output_level = raw_level
 
-        level = int(max(min(output_level, self.max_force_level), -self.max_force_level))
+        level = int(max(min(output_level, max_force_level), -max_force_level))
 
         self.set_ffb_force(level)
 

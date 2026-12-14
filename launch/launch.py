@@ -138,8 +138,13 @@ def generate_launch_description():
     )
     inverse_dynamics_enabled_arg = DeclareLaunchArgument(
         'inverse_dynamics_enabled',
-        default_value='true',
+        default_value='false',
         description='MOZA FFBの逆ダイナミクス補正を有効にするか',
+    )
+    disable_ffb_on_update_arg = DeclareLaunchArgument(
+        'disable_ffb_on_update',
+        default_value='true',
+        description='RLS更新中(update_enabled=true)にMOZA FFBを停止するか',
     )
     override_constant_forward_speed_arg = DeclareLaunchArgument(
         'override_constant_forward_speed',
@@ -322,7 +327,7 @@ def generate_launch_description():
             'force_filter_enabled': True,  # FFB出力のローパスを有効化
             'force_filter_alpha': 0.15,
             'max_force_level': 30000,  # 最大出力レベル(0-32767)
-            'disable_ffb_on_update': True,  # トリガー押下中はRLS更新を行い、FFBを停止
+            'disable_ffb_on_update': LaunchConfiguration('disable_ffb_on_update'),
         }],
         output='screen',
         condition=IfCondition(
@@ -408,6 +413,7 @@ def generate_launch_description():
         use_moza_arg,
         use_ffb_arg,
         inverse_dynamics_enabled_arg,
+        disable_ffb_on_update_arg,
         override_constant_forward_speed_arg,
 
         # CSV処理・再生設定

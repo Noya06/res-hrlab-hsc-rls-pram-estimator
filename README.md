@@ -249,7 +249,10 @@ FFB = J' * theta_ddot_d + C' * theta_dot_d + K' * theta_d
 
 `use_ffb:=false`の場合、このノードは起動しません。
 `inverse_dynamics_enabled:=false`の場合、慣性・速度・摩擦・バイアスの各項を使わず、
-固定ゲイン`20000`を`target_angle`にかけた値をMOZAへ出力します。例えば:
+`target_roll * p_gain + derivative * d_gain`を反力指令にします。
+`p_gain`の既定値は`20000.0`、`d_gain`は`0.0`で、微分値は前回の`target_roll`との差分から
+`dt > 0.001`の場合に計算します。このモードではローパスを適用し、
+`fallback_max_force_level`（既定値`20000`）で出力を制限します。例えば:
 
 ```bash
 ros2 launch res-hr-simulate-hsc-ros2-unity launch.py \
