@@ -12,7 +12,7 @@ import matplotlib.pyplot as plt
 # 相対パスは workspace/data からの相対（例: 'datafiles/result_20261213_202805_steps10000.csv'）
 # None にすると最新の result_*.csv を自動選択します
 # ---------------------------------------------------------
-TARGET_CSV = 'datafiles/follow_補正_result_20261214_110637_steps10000.csv'
+TARGET_CSV = 'datafiles/follow_補正_result_20261214_183539_steps10000.csv'
 
 PLOT_PATTERNS = 'all'
 ALL_PATTERNS = ('timeseries', 'zoom', 'overview')
@@ -233,8 +233,12 @@ def plot_pattern_timeseries(d: dict, out_path: Path):
     plt.close(fig)
 
 
-def plot_pattern_zoom(d: dict, out_path: Path, custom_range: tuple[float, float] | None = None):
-    """パターン2: 動きの激しい区間を拡大し、target_roll と phi_hum の追従詳細を表示。"""
+def plot_pattern_zoom(
+    d: dict,
+    out_path: Path,
+    custom_range: tuple[float, float] | None = None,
+) -> list[Path]:
+    """パターン2: 動きの激しい区間を拡大し、3枚の個別画像として出力する。"""
     t = d['time']
     target = d['target']
     phi_hum = d['phi_hum']
@@ -275,34 +279,39 @@ def plot_pattern_zoom(d: dict, out_path: Path, custom_range: tuple[float, float]
         for i, (s_t, e_t) in enumerate(picked):
             windows.append((s_t, e_t, (t >= s_t) & (t <= e_t), f'Active Window {i + 1}'))
 
-    n_cols = max(1, len(windows))
-    fig, axs = plt.subplots(1, n_cols, figsize=(6.0 * n_cols, 4.8), squeeze=False)
+    saved_paths: list[Path] = []
 
-    for col, (s_t, e_t, mask, label_prefix) in enumerate(windows):
+    for idx, (s_t, e_t, mask, label_prefix) in enumerate(windows):
         ts = t[mask]
         tg = target[mask]
         hm = phi_hum[mask]
         seg_rmse = float(np.sqrt(np.mean((hm - tg) ** 2)))
         _, _, _, seg_lag, seg_r = compute_cross_correlation_lag(tg, hm, dt, max_lag_sec=0.4)
 
-        ax = axs[0, col]
+        fig, ax = plt.subplots(figsize=(8.0, 4.8))
         ax.plot(ts, tg, color='black', linestyle='--', linewidth=1.9, label=d['target_label'])
         ax.plot(ts, hm, color='#006699', linewidth=2.2, label=r'$\phi_{\mathrm{hum}}$')
         ax.fill_between(ts, tg, hm, color='crimson', alpha=0.18)
         ax.axhline(0.0, color='gray', linestyle=':', linewidth=0.8)
-        ax.set_title(f'{label_prefix}: [{s_t:.1f}s, {e_t:.1f}s]\nRMSE={seg_rmse:.3f}, Lag={seg_lag*1000:.0f}ms, r={seg_r:.2f}')
+        ax.set_title(
+            f'{label_prefix}: [{s_t:.1f}s, {e_t:.1f}s]\n'
+            f'RMSE={seg_rmse:.3f}, Lag={seg_lag*1000:.0f}ms, r={seg_r:.2f}'
+        )
         ax.set_xlabel('Time [s]')
         ax.set_ylabel('Normalized Value')
         ax.set_xlim(s_t, e_t)
         ax.set_ylim(-1.15, 1.15)
         ax.grid(True, linestyle=':', alpha=0.7)
-        if col == 0:
-            ax.legend(loc='upper right', fontsize=9.0)
+        ax.legend(loc='upper right', fontsize=9.5)
 
-    fig.suptitle(f'[Zoomed Detail] Transient Tracking Response: {d["csv_path"].name}', fontsize=13, fontweight='bold')
-    plt.tight_layout()
-    fig.savefig(out_path, dpi=300, bbox_inches='tight')
-    plt.close(fig)
+        plt.tight_layout()
+
+        img_path = out_path.with_name(f'{out_path.stem}_{idx + 1}{out_path.suffix}')
+        fig.savefig(img_path, dpi=300, bbox_inches='tight')
+        plt.close(fig)
+        saved_paths.append(img_path)
+
+    return saved_paths
 
 
 def plot_pattern_overview(d: dict, out_path: Path):
@@ -445,13 +454,15 @@ def main():
         if pat == 'timeseries':
             p = out_dir / '1_timeseries.png'
             plot_pattern_timeseries(d, p)
+            print(f'保存完了: {p}')
         elif pat == 'zoom':
-            p = out_dir / '2_zoom.png'
-            plot_pattern_zoom(d, p, custom_range=custom_range)
+            zoom_paths = plot_pattern_zoom(d, out_dir / '2_zoom.png', custom_range=custom_range)
+            for p in zoom_paths:
+                print(f'保存完了: {p}')
         elif pat == 'overview':
             p = out_dir / '3_tracking_overview.png'
             plot_pattern_overview(d, p)
-        print(f'保存完了: {p}')
+            print(f'保存完了: {p}')
 
     print(f'\nすべての比較グラフを保存しました: {out_dir}')
 

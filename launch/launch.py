@@ -138,7 +138,7 @@ def generate_launch_description():
     )
     inverse_dynamics_enabled_arg = DeclareLaunchArgument(
         'inverse_dynamics_enabled',
-        default_value='false',
+        default_value='true',
         description='MOZA FFBの逆ダイナミクス補正を有効にするか',
     )
     disable_ffb_on_update_arg = DeclareLaunchArgument(
@@ -315,12 +315,12 @@ def generate_launch_description():
         parameters=[{
             # 目標軌道に対する開ループ逆ダイナミクスFF
             'target_to_rad_scale': 0.349,  # target_roll ±1.0をスティック±20度に対応
-            'j_prime': 58.53,
-            'c_prime': 2761.03,
-            'k_prime': 54583.50,
-            'tau_c_prime': 829.35,
+            'j_prime': 65.80,
+            'c_prime': 2817.39,
+            'k_prime': 55508.49,
+            'tau_c_prime': 788.45,
             'coulomb_vel_thresh': 0.05,
-            'd0_prime': 18.43,
+            'd0_prime': 15.07,
             'inverse_dynamics_enabled': LaunchConfiguration(
                 'inverse_dynamics_enabled'
             ),

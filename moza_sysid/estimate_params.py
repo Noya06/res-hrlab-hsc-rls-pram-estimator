@@ -26,12 +26,15 @@ if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
     matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from scipy.signal import butter, filtfilt
 
 # ==============================================================================
 # デフォルト設定
 # ==============================================================================
-THETA_LIMIT = 0.32  # [rad] 有効データ抽出のしきい値 (abs(theta) < THETA_LIMIT)
-VEL_EPS = 1e-3      # [rad/s] 順動力学シミュレーション時のクーロン摩擦平滑化幅
+THETA_LIMIT = 0.32    # [rad] 有効データ抽出のしきい値 (abs(theta) < THETA_LIMIT)
+VEL_EPS = 1e-3        # [rad/s] 順動力学シミュレーション時のクーロン摩擦平滑化幅
+LPF_CUTOFF_HZ = 10.0  # [Hz] ゼロ位相ローパスフィルタのカットオフ周波数 (0以下で無効)
+LPF_ORDER = 4         # Butterworth フィルタ次数
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "moza_sysid"
 
 
@@ -68,24 +71,43 @@ def load_csv_data(csv_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     )
 
 
-def preprocess_angle(t: np.ndarray, theta: np.ndarray) -> np.ndarray:
+def compute_derivatives(
+    t: np.ndarray,
+    theta: np.ndarray,
+    cutoff_hz: float = LPF_CUTOFF_HZ,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    角度信号の前処理を行う関数。
-
-    現時点ではフィルタ処理を一切入れず、そのままの角度 theta を返す。
-    将来的にローパスフィルタ（例: scipy.signal.butter + filtfilt 等）を
-    追加する場合は、この関数内に実装することで推定パイプライン全体へ適用できる。
+    等間隔リサンプリングとゼロ位相ローパスフィルタを適用し、
+    平滑化済みの (theta, theta_dot, theta_ddot) を返す。cutoff_hz <= 0 の場合はフィルタなし。
     """
-    _ = t
-    return theta.copy()
+    if cutoff_hz <= 0.0:
+        theta_dot = np.gradient(theta, t)
+        theta_ddot = np.gradient(theta_dot, t)
+        return theta.copy(), theta_dot, theta_ddot
 
+    dt_uni = float(np.median(np.diff(t)))
+    nyq = 0.5 / dt_uni
+    if cutoff_hz >= nyq:
+        raise ValueError(
+            f"cutoff_hz ({cutoff_hz} Hz) はナイキスト周波数 ({nyq:.1f} Hz) 未満にしてください。"
+        )
 
-def compute_derivatives(t: np.ndarray, theta: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """前処理済み角度 theta から数値微分のみで角速度・角加速度を計算する。"""
-    theta_proc = preprocess_angle(t, theta)
-    theta_dot = np.gradient(theta_proc, t)
-    theta_ddot = np.gradient(theta_dot, t)
-    return theta_dot, theta_ddot
+    n_uni = int(round((t[-1] - t[0]) / dt_uni)) + 1
+    t_uni = np.linspace(t[0], t[-1], n_uni)
+    theta_uni = np.interp(t_uni, t, theta)
+
+    b, a = butter(LPF_ORDER, cutoff_hz / nyq, btype="low")
+    theta_filt_uni = filtfilt(b, a, theta_uni)
+
+    dt_actual = float(t_uni[1] - t_uni[0])
+    theta_dot_uni = np.gradient(theta_filt_uni, dt_actual)
+    theta_ddot_uni = np.gradient(theta_dot_uni, dt_actual)
+
+    return (
+        np.interp(t, t_uni, theta_filt_uni),
+        np.interp(t, t_uni, theta_dot_uni),
+        np.interp(t, t_uni, theta_ddot_uni),
+    )
 
 
 def extract_valid_samples(
@@ -222,10 +244,11 @@ def evaluate_on_dataset(
     params: np.ndarray,
     theta_limit: float,
     vel_eps: float,
+    cutoff_hz: float,
 ) -> dict[str, np.ndarray | float | int]:
     """指定されたCSVデータセットに対して推定パラメータを適用し、順・逆動力学の予測と評価指標を計算する。"""
-    t, u, theta = load_csv_data(csv_path)
-    theta_dot, theta_ddot = compute_derivatives(t, theta)
+    t, u, theta_raw = load_csv_data(csv_path)
+    theta, theta_dot, theta_ddot = compute_derivatives(t, theta_raw, cutoff_hz)
     t_v, u_v, theta_v, theta_dot_v, theta_ddot_v = extract_valid_samples(
         t, u, theta, theta_dot, theta_ddot, theta_limit
     )
@@ -384,6 +407,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=VEL_EPS,
         help="順動力学シミュレーション時のクーロン摩擦平滑化幅 [rad/s]",
     )
+    parser.add_argument(
+        "--cutoff-hz",
+        type=float,
+        default=LPF_CUTOFF_HZ,
+        help="ゼロ位相ローパスフィルタのカットオフ周波数 [Hz]（0以下で無効）",
+    )
     parser.add_argument("--output-plot", default="", help="比較グラフPNGの保存先")
     parser.add_argument("--no-show", action="store_true", help="GUIウィンドウ表示を行わない")
     return parser
@@ -395,8 +424,10 @@ def main() -> None:
     is_cross_val = train_csv.resolve() != val_csv.resolve()
 
     # 1. 推定用CSV（一つ前のファイル）からパラメータを推定
-    t_tr, u_tr, theta_tr = load_csv_data(train_csv)
-    theta_dot_tr, theta_ddot_tr = compute_derivatives(t_tr, theta_tr)
+    t_tr, u_tr, theta_tr_raw = load_csv_data(train_csv)
+    theta_tr, theta_dot_tr, theta_ddot_tr = compute_derivatives(
+        t_tr, theta_tr_raw, args.cutoff_hz
+    )
     _, u_tr_v, theta_tr_v, theta_dot_tr_v, theta_ddot_tr_v = extract_valid_samples(
         t_tr, u_tr, theta_tr, theta_dot_tr, theta_ddot_tr, args.theta_limit
     )
@@ -406,18 +437,24 @@ def main() -> None:
     j_p, c_p, k_p, tau_c_p, d0_p = params
 
     # 2. 学習データおよび検証データ（最新ファイル）での評価
-    train_res = evaluate_on_dataset(train_csv, params, args.theta_limit, args.vel_eps)
+    train_res = evaluate_on_dataset(
+        train_csv, params, args.theta_limit, args.vel_eps, args.cutoff_hz
+    )
     val_res = (
-        evaluate_on_dataset(val_csv, params, args.theta_limit, args.vel_eps)
+        evaluate_on_dataset(
+            val_csv, params, args.theta_limit, args.vel_eps, args.cutoff_hz
+        )
         if is_cross_val
         else train_res
     )
 
+    lpf_label = f"{args.cutoff_hz:.1f} Hz" if args.cutoff_hz > 0.0 else "OFF"
     print("=" * 68)
     print(f"Train CSV (Est.)   : {train_csv}")
     print(f"  Samples used     : {train_res['used_samples']} / {train_res['total_samples']}")
     print(f"Val CSV   (Eval.)  : {val_csv}")
     print(f"  Samples used     : {val_res['used_samples']} / {val_res['total_samples']}")
+    print(f"Zero-Phase LPF     : {lpf_label}")
     print("-" * 68)
     print(f"J'     (Inertia)   : {j_p:.6f}")
     print(f"C'     (Damping)   : {c_p:.6f}")
