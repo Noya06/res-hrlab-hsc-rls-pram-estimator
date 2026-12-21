@@ -12,7 +12,7 @@ from launch_ros.actions import Node
 
 INITIAL_PARAMETERS_CSV = Path(
     '/home/hurolab/Programs/hsc_rls_pram_ws/data/datafiles/'
-    'outside_1_hum_result_20261203_005321_steps10000.csv'
+    'inside_6_hum_result_20261203_142217_steps10000.csv'
 )
 
 
@@ -66,14 +66,14 @@ def generate_launch_description():
 
     # IOC制御設定
     k2_arg = DeclareLaunchArgument(
-        'k_2', default_value='1.0', description='IOC制御ゲイン k2'
+        'k_2', default_value='2.0', description='IOC制御ゲイン k2'
     )
     k3_arg = DeclareLaunchArgument(
-        'k_3', default_value='0.5', description='IOC制御ゲイン k3'
+        'k_3', default_value='1.0', description='IOC制御ゲイン k3'
     )
     ioc_alpha_arg = DeclareLaunchArgument(
         'ioc_alpha',
-        default_value='0.05',
+        default_value='0.08',
         description='IOCの速度方向補正係数 alpha',
     )
     k_w_arg = DeclareLaunchArgument(
@@ -83,7 +83,7 @@ def generate_launch_description():
     )
     direct_autopilot_arg = DeclareLaunchArgument(
         'direct_autopilot',
-        default_value='false',
+        default_value='true',
         description='IOC+RLSで機体を直接操縦し、UnityのDummyJoystickを有効化するか💫',
     )
     forward_speed_arg = DeclareLaunchArgument(
@@ -109,7 +109,7 @@ def generate_launch_description():
     )
     use_csv_initial_parameters_arg = DeclareLaunchArgument(
         'use_csv_initial_parameters',
-        default_value='false',
+        default_value='true',
         description='CSV末尾10サンプルの平均をRLS初期値に使用するか💫',
     )
     initial_parameters_csv_arg = DeclareLaunchArgument(
@@ -128,18 +128,18 @@ def generate_launch_description():
     # MOZAデバイス設定
     use_moza_arg = DeclareLaunchArgument(
         'use_moza',
-        default_value='true',
+        default_value='false',
         description='MOZAのJoystick入力ノードを起動するか💫',
     )
     use_ffb_arg = DeclareLaunchArgument(
         'use_ffb',
-        default_value='true',
+        default_value='false',
         description='MOZAのForce Feedbackノードを起動するか💫',
     )
     inverse_dynamics_enabled_arg = DeclareLaunchArgument(
         'inverse_dynamics_enabled',
         default_value='true',
-        description='MOZA FFBの逆ダイナミクス補正を有効にするか',
+        description='MOZA FFBの逆ダイナミクス補正を有効にするか💫',
     )
     disable_ffb_on_update_arg = DeclareLaunchArgument(
         'disable_ffb_on_update',

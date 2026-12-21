@@ -11,10 +11,8 @@ workspace_dir = Path(__file__).resolve().parents[3]
 # 比較するCSVをここに列挙する。相対パスはworkspace/dataからの相対。
 # 先頭のCSVを単体グラフと出力先の基準にする。空リストなら同じフォルダ内を比較。
 CSV_FILES = [
-    Path('datafiles/no_result_20261202_233945_steps10000.csv'),
-    Path('datafiles/inside_6_hum_result_20261203_142217_steps10000.csv'),
-    Path('datafiles/inside_6_comjoy_result_20261203_142459_steps10000.csv'),
-    Path('datafiles/inside_6_comjoy_0.5_result_20261203_143444_steps10000.csv'),
+    Path('datafiles/補正_inside_6_comjoy_result_20261215_132734_steps10000.csv'),
+    Path('datafiles/補正なし_inside_6_comjoy__result_20261215_132418_steps10000.csv'),
 ]
 
 if CSV_FILES:

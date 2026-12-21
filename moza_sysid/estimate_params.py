@@ -3,7 +3,7 @@
 MOZA FFB対応ジョイスティック（左右軸 / ロール軸）システム同定・交差検証プログラム
 
 推定用 CSV (train) から最小二乗法で以下のモデルの正規化パラメータ
-[J', C', K', tau_c', d_0'] を推定し、検証用 CSV (val) に対して
+[J', C', K'] を推定し、検証用 CSV (val) に対して
   1. 順動力学検証: 検証データの入力 u(t) を時間積分して求めた予測角度 theta_hat(t) と実測角度 theta(t) の比較
   2. 逆動力学検証: 検証データの運動状態から逆算した予測入力 u_hat(t) と実測入力 u(t) の比較
 を行い、交差検証の決定係数 R^2・RMSE および角度比較グラフ（16:9）を出力する。
@@ -11,7 +11,7 @@ MOZA FFB対応ジョイスティック（左右軸 / ロール軸）システム
 --csv / --val-csv をともに省略した場合は、データディレクトリ内の
 「一つ前のCSV」で推定し、「最新のCSV」で交差検証を行う。
 
-    J' * theta_ddot + C' * theta_dot + K' * theta + tau_c' * sgn(theta_dot) + d_0' = u(t)
+    J' * theta_ddot + C' * theta_dot + K' * theta = u(t)
 """
 
 import argparse
@@ -32,7 +32,6 @@ from scipy.signal import butter, filtfilt
 # デフォルト設定
 # ==============================================================================
 THETA_LIMIT = 0.32    # [rad] 有効データ抽出のしきい値 (abs(theta) < THETA_LIMIT)
-VEL_EPS = 1e-3        # [rad/s] 順動力学シミュレーション時のクーロン摩擦平滑化幅
 LPF_CUTOFF_HZ = 10.0  # [Hz] ゼロ位相ローパスフィルタのカットオフ周波数 (0以下で無効)
 LPF_ORDER = 4         # Butterworth フィルタ次数
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[3] / "data" / "moza_sysid"
@@ -139,14 +138,12 @@ def build_regressor_matrix(
     theta_dot: np.ndarray,
     theta_ddot: np.ndarray,
 ) -> np.ndarray:
-    """運動方程式の回帰行列 Phi = [theta_ddot, theta_dot, theta, sgn(theta_dot), 1] を構築する。"""
+    """運動方程式の回帰行列 Phi = [theta_ddot, theta_dot, theta] を構築する。"""
     return np.column_stack(
         [
             theta_ddot,
             theta_dot,
             theta,
-            np.sign(theta_dot),
-            np.ones_like(theta),
         ]
     )
 
@@ -168,7 +165,7 @@ def estimate_parameters_ols(
     theta_dot: np.ndarray,
     theta_ddot: np.ndarray,
 ) -> np.ndarray:
-    """最小二乗法により [J', C', K', tau_c', d_0'] を推定して返す。"""
+    """最小二乗法により [J', C', K'] を推定して返す。"""
     phi = build_regressor_matrix(theta, theta_dot, theta_ddot)
     params, _, _, _ = np.linalg.lstsq(phi, u, rcond=None)
     return params
@@ -180,14 +177,13 @@ def simulate_forward_dynamics(
     theta0: float,
     theta_dot0: float,
     params: np.ndarray,
-    vel_eps: float = VEL_EPS,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
-    推定パラメータ [J', C', K', tau_c', d_0'] と実測入力 u(t) から、
+    推定パラメータ [J', C', K'] と実測入力 u(t) から、
     4次ルンゲ・クッタ法（RK4）で順動力学シミュレーションを行い、
     予測角度 theta_hat(t) と予測角速度 theta_dot_hat(t) を算出する。
     """
-    j_p, c_p, k_p, tau_c_p, d0_p = (float(x) for x in params)
+    j_p, c_p, k_p = (float(x) for x in params)
     if abs(j_p) < 1e-12:
         raise ValueError(f"推定された慣性パラメータ J'={j_p} がゼロに近すぎるため積分できません。")
 
@@ -201,11 +197,7 @@ def simulate_forward_dynamics(
     theta_dot_hat[0] = th_dot
 
     def accel(angle: float, omega: float, u_val: float) -> float:
-        if vel_eps > 0.0:
-            friction = tau_c_p * math.tanh(omega / vel_eps)
-        else:
-            friction = tau_c_p * (1.0 if omega > 0.0 else (-1.0 if omega < 0.0 else 0.0))
-        return (u_val - c_p * omega - k_p * angle - friction - d0_p) / j_p
+        return (u_val - c_p * omega - k_p * angle) / j_p
 
     for i in range(n - 1):
         dt = float(t[i + 1] - t[i])
@@ -243,7 +235,6 @@ def evaluate_on_dataset(
     csv_path: Path,
     params: np.ndarray,
     theta_limit: float,
-    vel_eps: float,
     cutoff_hz: float,
 ) -> dict[str, np.ndarray | float | int]:
     """指定されたCSVデータセットに対して推定パラメータを適用し、順・逆動力学の予測と評価指標を計算する。"""
@@ -265,7 +256,6 @@ def evaluate_on_dataset(
         theta0=float(theta_v[0]),
         theta_dot0=float(theta_dot_v[0]),
         params=params,
-        vel_eps=vel_eps,
     )
     r2_theta, rmse_theta = compute_fit_metrics(theta_v, theta_hat)
 
@@ -299,7 +289,7 @@ def plot_comparison(
     theta_hat = np.asarray(eval_res["theta_hat"])
     r2_theta = float(eval_res["r2_theta"])
 
-    j_p, c_p, k_p, tau_c_p, d0_p = params
+    j_p, c_p, k_p = params
     fig, ax = plt.subplots(figsize=(16, 9))
 
     mode_label = (
@@ -321,7 +311,7 @@ def plot_comparison(
     ax.set_ylabel("Angle theta [rad]")
     ax.set_title(
         f"MOZA Roll Axis {mode_label}\n"
-        f"J'={j_p:.2f}, C'={c_p:.2f}, K'={k_p:.2f}, tau_c'={tau_c_p:.2f}, d0'={d0_p:.2f}"
+        f"J'={j_p:.2f}, C'={c_p:.2f}, K'={k_p:.2f}"
     )
     ax.grid(True, alpha=0.3)
     ax.legend(loc="upper right")
@@ -402,12 +392,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="有効データ抽出しきい値 abs(theta) < THETA_LIMIT [rad]",
     )
     parser.add_argument(
-        "--vel-eps",
-        type=float,
-        default=VEL_EPS,
-        help="順動力学シミュレーション時のクーロン摩擦平滑化幅 [rad/s]",
-    )
-    parser.add_argument(
         "--cutoff-hz",
         type=float,
         default=LPF_CUTOFF_HZ,
@@ -434,15 +418,15 @@ def main() -> None:
     params = estimate_parameters_ols(
         u_tr_v, theta_tr_v, theta_dot_tr_v, theta_ddot_tr_v
     )
-    j_p, c_p, k_p, tau_c_p, d0_p = params
+    j_p, c_p, k_p = params
 
     # 2. 学習データおよび検証データ（最新ファイル）での評価
     train_res = evaluate_on_dataset(
-        train_csv, params, args.theta_limit, args.vel_eps, args.cutoff_hz
+        train_csv, params, args.theta_limit, args.cutoff_hz
     )
     val_res = (
         evaluate_on_dataset(
-            val_csv, params, args.theta_limit, args.vel_eps, args.cutoff_hz
+            val_csv, params, args.theta_limit, args.cutoff_hz
         )
         if is_cross_val
         else train_res
@@ -459,8 +443,6 @@ def main() -> None:
     print(f"J'     (Inertia)   : {j_p:.6f}")
     print(f"C'     (Damping)   : {c_p:.6f}")
     print(f"K'     (Spring)    : {k_p:.6f}")
-    print(f"tau_c' (Coulomb)   : {tau_c_p:.6f}")
-    print(f"d_0'   (Offset)    : {d0_p:.6f}")
     print("-" * 68)
     val_rmse_th = float(val_res["rmse_theta"])
     print(f"[Validation Set: {'Cross-Validation' if is_cross_val else 'Same as Train'}]")
